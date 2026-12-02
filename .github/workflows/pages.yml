@@ -29,3 +29,19 @@ jobs:
           path: dist
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verificar caminhos ocultos no site publicado
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in .git .git/ .git/HEAD .git/config .dev .dev/; do
+            url="${PAGE_URL%/}/${path}"
+            status="$(curl --retry 5 --retry-delay 3 --retry-connrefused --silent --show-error \
+              --output /dev/null --write-out '%{http_code}' "$url")"
+            if [[ "$status" != "404" ]]; then
+              echo "::error title=Metadados publicamente acessíveis::${url} respondeu HTTP ${status}; esperado 404."
+              exit 1
+            fi
+            echo "OK: ${url} respondeu HTTP 404"
+          done
