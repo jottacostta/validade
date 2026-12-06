@@ -1393,7 +1393,7 @@ nav.abas #alertBadge{position:absolute;top:-5px;left:55%;margin:0;min-width:20px
   #adminDesktop .admin-desktop-top{padding:calc(8px + env(safe-area-inset-top)) 10px 8px}
   #adminDesktop .admin-desktop-top h1{font-size:18px}
   #adminDesktop :is(#adminDesktopSubtitle,.admin-request-overview){display:none}
-  #adminDesktop .admin-desktop-top-actions > :not(#adminDesktopRefresh){display:none}
+  #adminDesktop .admin-desktop-top-actions > :not(#adminDesktopRefresh):not(#adminCodigosSetores){display:none}
   #adminDesktop .admin-desktop-top h1{line-height:1.25}
   #adminDesktop .admin-mobile-tabs{gap:8px;padding:8px 10px 0}
   #adminDesktop .admin-mobile-tabs button[aria-pressed=true]{background:#0b4b86;border-color:#79c6ff}
@@ -1617,6 +1617,18 @@ th,.user-record-kpis small,.user-record-breakdown,.recall-audit-kpis small,
   <div class="system-alert-copy"><strong id="systemAlertTitle"></strong><p id="systemAlertMessage"></p></div>
   <button id="bSystemAlertOk" class="btn" type="button">OK</button>
 </div>
+<dialog id="codigosSetoresModal" aria-labelledby="codigosSetoresTitulo" class="admin-desktop-card" style="color:var(--tx,#222);max-width:min(96vw,540px);width:100%;padding:20px">
+  <h2 id="codigosSetoresTitulo">Códigos do Setores</h2>
+  <p>Um código ativo por filial. O acesso vence em 1 hora. Compartilhe só com o RH ou a gerência.</p>
+  <div id="codigosSetoresLista"></div>
+  <label for="codigoSetoresFilial">Número da filial</label>
+  <input id="codigoSetoresFilial" inputmode="numeric" maxlength="6" placeholder="Ex.: 05">
+  <p id="codigosSetoresStatus" role="status" aria-live="polite"></p>
+  <div id="codigosSetoresNovo"></div>
+  <button class="btn" id="codigoSetoresGerar" type="button">Gerar ou trocar código</button>
+  <button class="btn sec" id="codigoSetoresRevogar" type="button">Revogar acesso</button>
+  <button class="btn sec" id="codigoSetoresFechar" type="button">Fechar</button>
+</dialog>
 <section id="adminDesktop" aria-label="Central administrativa desktop">
   <aside class="admin-desktop-sidebar">
     <div class="admin-desktop-brand"><span class="admin-desktop-mark" aria-hidden="true">CV</span><span><b>Controle de Validade</b><small>Central Administrativa</small></span></div>
@@ -1641,7 +1653,8 @@ th,.user-record-kpis small,.user-record-breakdown,.recall-audit-kpis small,
     <header class="admin-desktop-top">
       <button class="btn sec admin-mobile-only" id="adminDesktopMobileBack" type="button">Voltar</button>
       <div><h1 id="adminDesktopTitle">Painel de gestão</h1><p id="adminDesktopSubtitle">Indicadores de validade e registros da loja selecionada.</p></div>
-      <div class="admin-desktop-top-actions"><span class="admin-desktop-user"><b id="adminDesktopUser">Usuário</b><small id="adminDesktopRole">Perfil</small></span><button class="btn sec" id="adminDesktopChangeStore" type="button">Trocar loja</button><button class="btn sec" id="adminDesktopRefresh" type="button">Atualizar</button><button class="btn" id="adminDesktopLogout" type="button">Sair</button></div>
+      <div class="admin-desktop-top-actions"><span class="admin-desktop-user"><b id="adminDesktopUser">Usuário</b><small id="adminDesktopRole">Perfil</small></span><button class="btn sec" id="adminCodigosSetores" type="button" hidden>🔑 Códigos do Setores</button>
+<button class="btn sec" id="adminDesktopChangeStore" type="button">Trocar loja</button><button class="btn sec" id="adminDesktopRefresh" type="button">Atualizar</button><button class="btn" id="adminDesktopLogout" type="button">Sair</button></div>
     </header>
     <div class="admin-mobile-tabs admin-mobile-only" aria-label="Navegação do painel">
       <button class="btn sec" type="button" data-admin-view="dashboard" aria-pressed="true">Visão geral</button>
@@ -6289,7 +6302,7 @@ function deduplicarConsultaAuditoria(tipo,forcar,base,periodo){var chave=tipo+'|
 carregarAuditoriaRecolhimento=function(forcar){return deduplicarConsultaAuditoria('recolhimento',forcar,carregarAuditoriaRecolhimentoBase,auditoriaPeriodoAtual().chave);};
 carregarProdutosMaisReativados=function(forcar){return deduplicarConsultaAuditoria('reativados',forcar,carregarProdutosMaisReativadosBase,periodoProdutosReativados().chave);};
 
-function selecionarVistaDesktop(v){if(painelGestaoAtivo()&&desktopSomenteVisaoGeral())v='dashboard';var admin=papelAtual()==='admin',relatorios=temPermissao('relatorios'),revisao=temPermissao('nome_editar')||temPermissao('exclusoes_aprovar');$('adminDesktopPermissionsNav').hidden=!admin;$('adminDesktopReportsNav').hidden=!relatorios;$('adminDesktopRequestsNav').hidden=!revisao;
+function selecionarVistaDesktop(v){if(painelGestaoAtivo()&&desktopSomenteVisaoGeral())v='dashboard';var admin=papelAtual()==='admin',relatorios=temPermissao('relatorios'),revisao=temPermissao('nome_editar')||temPermissao('exclusoes_aprovar');$('adminDesktopPermissionsNav').hidden=!admin;$('adminCodigosSetores').hidden=!admin;if(!admin&&$('codigosSetoresModal').open)$('codigosSetoresModal').close();$('adminDesktopReportsNav').hidden=!relatorios;$('adminDesktopRequestsNav').hidden=!revisao;
   document.querySelectorAll('#adminDesktopNav [data-admin-settings]').forEach(function(b){var item=SYS_SECOES.find(function(x){return x.id===b.dataset.adminSettings;});b.hidden=!secaoPermitida(item);});
   if(v==='permissions'&&!admin)v='settings';if(v==='reports'&&!relatorios)v='dashboard';if(v==='requests'&&!revisao)v='dashboard';adminDesktopVista=['dashboard','records','requests','reports','settings','permissions'].includes(v)?v:'dashboard';var ajustes=adminDesktopVista==='settings'||adminDesktopVista==='permissions';
   $('adminDesktopDashboard').hidden=adminDesktopVista!=='dashboard';$('adminDesktopReports').hidden=adminDesktopVista!=='reports';$('adminDesktopSettings').hidden=!ajustes;$('adminDesktopRequests').hidden=adminDesktopVista!=='requests';adminRecordsSetVisible(adminDesktopVista==='records');
@@ -6386,6 +6399,80 @@ function adminDesktopRender(){atualizarGraficoUsuariosRelatorios();if(!$('adminD
 $('adminDesktopNav').onclick=function(e){if(desktopSomenteVisaoGeral()){adminDesktopView('dashboard');return;}var link=e.target.closest('[data-admin-settings]');if(link){adminDesktopView('settings');abrirSecaoSistema(link.dataset.adminSettings);return;}var b=e.target.closest('[data-admin-view]');if(b)adminDesktopView(b.dataset.adminView);};
 document.querySelectorAll('#adminDesktopDashboard [data-admin-view],.admin-mobile-tabs [data-admin-view]').forEach(function(b){b.onclick=function(){adminDesktopView(this.dataset.adminView);};});
 $('adminDesktopSettingsBack').onclick=function(){adminDesktopView('settings');};
+/* Códigos temporários do Setores. A autorização também é conferida no servidor. */
+(function(){
+  const modal=$('codigosSetoresModal'), status=$('codigosSetoresStatus'), novo=$('codigosSetoresNovo');
+  let abertura=0, filiais=[], timer=null;
+  const temAdmin=()=>logado()&&papelAtual()==='admin';
+  const hora=d=>new Date(d).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'});
+  function limpar(){clearTimeout(timer);timer=null;novo.replaceChildren();}
+  function lista(dados){
+    const itens=(dados||[]).map(f=>{
+      const linha=document.createElement('p'),vencido=Date.parse(f.expira_em)<=Date.now();
+      linha.textContent='Filial '+String(f.filial).padStart(2,'0')+' · '+(!f.ativo?'Revogado':vencido?'Vencido':'Ativo até '+hora(f.expira_em));
+      return linha;
+    });
+    if(!itens.length){const p=document.createElement('p');p.textContent='Nenhuma filial com código emitido.';itens.push(p);}
+    $('codigosSetoresLista').replaceChildren(...itens);
+  }
+  function ocupada(v){$('codigoSetoresGerar').disabled=v;$('codigoSetoresRevogar').disabled=v;}
+  async function chamar(acao,filial,token){
+    const sessao=SESS;
+    const r=await sbReq('/functions/v1/codigos-setores',{method:'POST',body:{acao,filial},sessao});
+    if(token!==abertura||!modal.open||SESS!==sessao||!temAdmin())return null;
+    if(!r.ok||r.dados?.status!=='valido')throw Error(r.dados?.error||'Não consegui acessar o Setores.');
+    return r.dados;
+  }
+  $('adminCodigosSetores').onclick=async()=>{
+    if(!temAdmin())return;
+    const token=++abertura;limpar();filiais=[];lista([]);status.textContent='Consultando filiais…';
+    if(!modal.open)modal.showModal();ocupada(true);
+    try{const r=await chamar('listar',null,token);if(r){filiais=r.filiais||[];lista(filiais);status.textContent='';}}
+    catch(e){if(token===abertura)status.textContent=e.message;}
+    finally{if(token===abertura)ocupada(false);}
+  };
+  async function agir(acao){
+    if(!temAdmin())return;
+    const f=$('codigoSetoresFilial').value.trim().replace(/^0+/,'');
+    if(!/^[1-9][0-9]{0,5}$/.test(f)){status.textContent='Informe o número da filial.';return;}
+    const nome=f.padStart(2,'0');
+    if(!window.confirm(acao==='revogar'?'Revogar acesso da filial '+nome+'? O histórico será mantido.':
+      'Gerar código para a filial '+nome+'? O código anterior deixará de funcionar.'))return;
+    let token=abertura;limpar();ocupada(true);status.textContent='';
+    try{
+      const r=await chamar(acao,f,token);if(!r)return;
+      filiais=filiais.filter(x=>String(x.filial)!==f);
+      filiais.push({filial:f,ativo:acao==='emitir',expira_em:r.expira_em});lista(filiais);
+      if(acao==='revogar'){status.textContent='Acesso revogado. Os históricos foram mantidos.';return;}
+      const codigo=document.createElement('code'),p=document.createElement('p'),copiar=document.createElement('button'),zap=document.createElement('button');
+      codigo.textContent=r.codigo;codigo.style.overflowWrap='anywhere';
+      p.textContent='Filial '+nome+' · vence às '+hora(r.expira_em)+' (Brasília). Copie agora: só aparece nesta tela.';
+      function valido(){
+        if(modal.open&&temAdmin()&&Date.now()<Date.parse(r.expira_em))return true;
+        limpar();lista(filiais);status.textContent='Código vencido. Gere outro.';return false;
+      }
+      copiar.className=zap.className='btn sec';copiar.textContent='Copiar código';zap.textContent='Enviar por WhatsApp';
+      copiar.onclick=async()=>{if(!valido())return;try{await navigator.clipboard.writeText(codigo.textContent);status.textContent='Código copiado.';}catch(e){status.textContent='Selecione o código e copie manualmente.';}};
+      zap.onclick=async()=>{
+        if(!valido())return;
+        const texto='Setores | Filial '+nome+'\nCódigo: '+codigo.textContent+'\nVálido até '+hora(r.expira_em)+' (Brasília).';
+        if(typeof navigator.share==='function'){
+          try{await navigator.share({text: texto});return;}catch(e){if(e?.name==='AbortError')return;}
+        }
+        try{await navigator.clipboard.writeText(texto);status.textContent='Mensagem copiada. Escolha o contato e cole.';}
+        catch(e){status.textContent='Copie o código acima e cole na conversa.';}
+        const a=document.createElement('a');a.href='https://web.whatsapp.com/';a.target='_blank';a.rel='noopener noreferrer';a.textContent=' Abrir WhatsApp';status.append(a);
+      };
+      novo.append(p,codigo,copiar,zap);
+      timer=setTimeout(valido,Math.max(0,Date.parse(r.expira_em)-Date.now())+50);
+    }catch(e){if(token===abertura)status.textContent=e.message;}
+    finally{if(token===abertura)ocupada(false);}
+  }
+  $('codigoSetoresGerar').onclick=()=>agir('emitir');
+  $('codigoSetoresRevogar').onclick=()=>agir('revogar');
+  $('codigoSetoresFechar').onclick=()=>modal.close();
+  modal.addEventListener('close',()=>{++abertura;limpar();$('codigoSetoresFilial').value='';status.textContent='';});
+})();
 $('adminDesktopChangeStore').onclick=function(){abrirConta();};$('adminDesktopLogout').onclick=function(){$('bLogoutHdr').click();};
 $('adminDesktopRefresh').onclick=function(){var b=this;b.disabled=true;b.textContent='Atualizando…';adminScopeCarregar(true).then(function(){adminDesktopRender();}).finally(function(){b.disabled=false;b.textContent='Atualizar';});};
 ['sysRecallAudit','adminRecallAudit'].forEach(function(pre){$(pre+'Period').onchange=function(){aplicarPeriodoAuditoria(pre,this.value!=='custom');};$(pre+'Apply').onclick=function(){aplicarPeriodoAuditoria(pre,true);};$(pre+'Refresh').onclick=function(){aplicarPeriodoAuditoria(pre,true);};sincronizarFiltroAuditoria(pre);});$('sysUserRecordsRefresh').onclick=function(){var b=this;b.disabled=true;b.textContent='Atualizando…';$('sysUserRecordsStatus').textContent='Atualizando dados da loja…';Promise.resolve().then(function(){return sincronizarLoja();}).then(function(n){atualizarGraficoUsuariosRelatorios();$('sysUserRecordsStatus').textContent=n<0?'Atualização indisponível; os dados em cache continuam disponíveis.':'Indicadores atualizados com os dados disponíveis da loja.';}).catch(function(){$('sysUserRecordsStatus').textContent='Não foi possível atualizar; os dados em cache continuam disponíveis.';}).then(function(){b.disabled=false;b.textContent='Atualizar';});};
