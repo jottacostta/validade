@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency:
@@ -16,6 +17,8 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,8 +30,27 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+          name: ${{ env.PAGES_ARTIFACT }}
+      - name: Aguardar o artefato aparecer no GitHub Actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tentativa in {1..24}; do
+            if dados="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" -f name="$PAGES_ARTIFACT")" &&
+               jq -e --arg nome "$PAGES_ARTIFACT" '[.artifacts[] | select(.name == $nome and .expired == false)] | length == 1' <<<"$dados" >/dev/null; then
+              exit 0
+            fi
+            echo "Aguardando o GitHub listar o artefato ($tentativa/24)."
+            sleep 5
+          done
+          echo "::error::O GitHub Actions ainda não listou o pacote para publicação."
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT }}
       - name: Verificar caminhos ocultos no site publicado
         env:
           PAGE_URL: ${{ steps.deployment.outputs.page_url }}
