@@ -1,0 +1,9 @@
+# Códigos da escala de Setores na Central Administrativa
+A área **Códigos do Setores** aparece apenas para administradores. O servidor confirma o JWT no Validade e consulta o papel atual em `perfis`: o papel exibido no navegador não dá acesso. O painel permite emitir, trocar e revogar um código por filial. O código vale uma hora, aparece uma única vez e jamais é incluído na lista de filiais ou na auditoria. Compartilhar abre o seletor do aparelho; o administrador escolhe o WhatsApp e o destinatário. Nenhum envio automático é feito.
+
+## Homologação coordenada
+1. No projeto isolado do EscalaDominical, aplicar as migrações revisadas. A migração de início do histórico cria a ponte assinada e as restrições de acesso.
+2. No projeto de teste do Validade, publicar `codigos-setores`. Configurar `SETORES_SUPABASE_URL`, `SETORES_SUPABASE_PUBLISHABLE_KEY` e `SETORES_PONTE_HMAC`. O último é um segredo aleatório de 32 bytes em hexadecimal. Cadastrar o mesmo segredo em `private.escala_ponte_validade` no EscalaDominical por canal administrativo. Não usar a chave de serviço do EscalaDominical na outra aplicação e não guardar nenhum segredo no repositório.
+3. Habilitar sessões sem identificação no projeto de teste do EscalaDominical, com proteção contra abuso. Não alterar o projeto Validade para aceitar sessões anônimas. Conferir também que o fluxo antigo de Encarregados fica intacto.
+4. Com duas filiais fictícias, testar: operador recebe 403; admin consegue emitir e revogar; código da filial A não serve na B; primeiro salvamento só cria base com o aceite; cancelar não grava nem entra em fila; após uma hora o código e o acesso concedido por ele são recusados; rotacionar preserva o histórico e invalida o código anterior. Testar em celular o compartilhamento e a cópia.
+5. Só preparar produção após CI e aceite explícito do proprietário. Não aplicar migrações nem habilitar autenticação anônima em produção durante os testes.
