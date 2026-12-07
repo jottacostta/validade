@@ -547,7 +547,7 @@ tflaky('sessão: renova token expirado antes de sincronizar produtos e lotes', {
       let rows = [];
       if (r.request().method() === 'GET' && url.pathname === '/rest/v1/catalogo') rows = [{ ean: '7891234567890', nome: 'Produto compartilhado', marca: '', img: '', updated_at: '2026-11-07T20:00:00Z' }];
       if (r.request().method() === 'GET' && url.pathname === '/rest/v1/produtos') rows = [{ ean: '7891234567890', updated_at: '2026-11-07T20:00:00Z', deleted_at: null }];
-      if (r.request().method() === 'GET' && url.pathname === '/rest/v1/lotes') rows = [{ id: 'lote-compartilhado', ean: '7891234567890', lote: 'L05', qtd: 5, val: '2026-12-01', criado: 1, em_area_vendas: false, updated_at: '2026-11-07T20:00:00Z', deleted_at: null }];
+      if (r.request().method() === 'GET' && url.pathname === '/rest/v1/lotes') rows = [{ id: 'lote-compartilhado', ean: '7891234567890', lote: 'L05', qtd: 5, val: offsetValidade(10), criado: 1, em_area_vendas: false, updated_at: '2026-11-07T20:00:00Z', deleted_at: null }];
       await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
     });
   }, null, { expira: Date.now() - 1000 });
