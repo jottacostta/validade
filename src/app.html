@@ -1590,6 +1590,17 @@ th,.user-record-kpis small,.user-record-breakdown,.recall-audit-kpis small,
   <div id="codigosSetoresNovo"></div>
   <button class="btn" id="codigoSetoresGerar" type="button">Gerar ou trocar código</button>
   <button class="btn sec" id="codigoSetoresRevogar" type="button">Revogar acesso</button>
+  <fieldset style="margin:16px 0">
+    <legend><strong>PIN da filial</strong></legend>
+    <p>O gerente usa esse PIN para pedir um código ao Gabriel. Não mande o PIN junto com o código.</p>
+    <label for="codigoSetoresPin">PIN (6 a 12 números)</label>
+    <input id="codigoSetoresPin" type="password" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="12" style="width:100%">
+    <label for="codigoSetoresPinRepita">Repita o PIN</label>
+    <input id="codigoSetoresPinRepita" type="password" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="12" style="width:100%">
+    <button class="btn" id="codigoSetoresDefinirPin" type="button">Definir ou trocar PIN</button>
+    <button class="btn sec" id="codigoSetoresApagarPin" type="button">Apagar PIN</button>
+    <p id="codigoSetoresPinStatus" role="status" aria-live="polite"></p>
+  </fieldset>
   <button class="btn sec" id="codigoSetoresFechar" type="button">Fechar</button>
 </dialog>
 <section id="adminDesktop" aria-label="Central administrativa desktop">
@@ -6206,7 +6217,10 @@ $('adminDesktopSettingsBack').onclick=function(){adminDesktopView('settings');};
 /* Códigos temporários do Setores. A autorização também é conferida no servidor. */
 (function(){
   const modal=$('codigosSetoresModal'), status=$('codigosSetoresStatus'), novo=$('codigosSetoresNovo');
-  let abertura=0, filiais=[], timer=null;
+  const numero=$('codigoSetoresFilial'), campoPin=$('codigoSetoresPin'), campoRepita=$('codigoSetoresPinRepita'), pinStatus=$('codigoSetoresPinStatus');
+  const filial=()=>numero.value.trim().replace(/^0+/,'');
+  const limparPIN=()=>{campoPin.value='';campoRepita.value='';};
+  let abertura=0, filiais=[], timer=null, ocupado=false;
   const temAdmin=()=>logado()&&papelAtual()==='admin';
   const hora=d=>new Date(d).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'});
   function limpar(){clearTimeout(timer);timer=null;novo.replaceChildren();}
@@ -6219,25 +6233,29 @@ $('adminDesktopSettingsBack').onclick=function(){adminDesktopView('settings');};
     if(!itens.length){const p=document.createElement('p');p.textContent='Nenhuma filial com código emitido.';itens.push(p);}
     $('codigosSetoresLista').replaceChildren(...itens);
   }
-  function ocupada(v){$('codigoSetoresGerar').disabled=v;$('codigoSetoresRevogar').disabled=v;}
-  async function chamar(acao,filial,token){
+  function ocupada(v){
+    ocupado=v;
+    for(const id of ['codigoSetoresGerar','codigoSetoresRevogar','codigoSetoresDefinirPin','codigoSetoresApagarPin',
+      'codigoSetoresFilial','codigoSetoresPin','codigoSetoresPinRepita'])$(id).disabled=v;
+  }
+  async function chamar(acao,filial,token,pin){
     const sessao=SESS;
-    const r=await sbReq('/functions/v1/codigos-setores',{method:'POST',body:{acao,filial},sessao});
+    const r=await sbReq('/functions/v1/codigos-setores',{method:'POST',body:{acao,filial,...(acao==='pin-definir'?{pin}:{})},sessao});
     if(token!==abertura||!modal.open||SESS!==sessao||!temAdmin())return null;
     if(!r.ok||r.dados?.status!=='valido')throw Error(r.dados?.error||'Não consegui acessar o Setores.');
     return r.dados;
   }
   $('adminCodigosSetores').onclick=async()=>{
     if(!temAdmin())return;
-    const token=++abertura;limpar();filiais=[];lista([]);status.textContent='Consultando filiais…';
+    const token=++abertura;limpar();limparPIN();pinStatus.textContent='';filiais=[];lista([]);status.textContent='Consultando filiais…';
     if(!modal.open)modal.showModal();ocupada(true);
     try{const r=await chamar('listar',null,token);if(r){filiais=r.filiais||[];lista(filiais);status.textContent='';}}
     catch(e){if(token===abertura)status.textContent=e.message;}
     finally{if(token===abertura)ocupada(false);}
   };
   async function agir(acao){
-    if(!temAdmin())return;
-    const f=$('codigoSetoresFilial').value.trim().replace(/^0+/,'');
+    if(!temAdmin()||!modal.open||ocupado)return;
+    const f=filial();
     if(!/^[1-9][0-9]{0,5}$/.test(f)){status.textContent='Informe o número da filial.';return;}
     const nome=f.padStart(2,'0');
     if(!window.confirm(acao==='revogar'?'Revogar acesso da filial '+nome+'? O histórico será mantido.':
@@ -6274,8 +6292,39 @@ $('adminDesktopSettingsBack').onclick=function(){adminDesktopView('settings');};
   }
   $('codigoSetoresGerar').onclick=()=>agir('emitir');
   $('codigoSetoresRevogar').onclick=()=>agir('revogar');
-  $('codigoSetoresFechar').onclick=()=>modal.close();
-  modal.addEventListener('close',()=>{++abertura;limpar();$('codigoSetoresFilial').value='';status.textContent='';});
+  numero.addEventListener('input',()=>{limparPIN();pinStatus.textContent='';});
+  async function agirPIN(acao){
+    if(!temAdmin()||!modal.open||ocupado)return;
+    const f=filial();
+    if(!/^[1-9][0-9]{0,5}$/.test(f)){pinStatus.textContent='Informe o número da filial acima.';numero.focus();return;}
+    const nome=f.padStart(2,'0');
+    const apagar=acao==='pin-revogar';
+    const pin=apagar?undefined:campoPin.value.trim();
+    if(!apagar&&!/^[0-9]{6,12}$/.test(pin)){
+      pinStatus.textContent='Digite um PIN de 6 a 12 números.';campoPin.focus();return;
+    }
+    if(!apagar&&pin!==campoRepita.value.trim()){
+      pinStatus.textContent='Os dois PINs precisam ser iguais.';campoRepita.focus();return;
+    }
+    if(apagar&&!window.confirm('Apagar o PIN da filial '+nome+'? O Gabriel não poderá gerar códigos até cadastrar outro PIN.'))return;
+    const token=abertura;
+    const sessao=SESS;
+    limparPIN();ocupada(true);pinStatus.textContent='Aguarde…';
+    try{
+      const r=await chamar(acao,f,token,pin);
+      if(r)pinStatus.textContent='PIN da filial '+nome+(apagar?' apagado.':' salvo.');
+    }catch{
+      if(token===abertura&&modal.open&&temAdmin()&&SESS===sessao)
+        pinStatus.textContent=apagar?'Não consegui apagar o PIN agora. Tente de novo.':'Não consegui salvar o PIN agora. Tente de novo.';
+    }finally{
+      if(token===abertura)ocupada(false);
+    }
+  }
+  $('codigoSetoresDefinirPin').onclick=()=>agirPIN('pin-definir');
+  $('codigoSetoresApagarPin').onclick=()=>agirPIN('pin-revogar');
+  $('codigoSetoresFechar').onclick=()=>{limparPIN();modal.close();};
+  modal.addEventListener('cancel',limparPIN);
+  modal.addEventListener('close',()=>{++abertura;limpar();limparPIN();ocupada(false);numero.value='';status.textContent='';pinStatus.textContent='';});
 })();
 $('adminDesktopChangeStore').onclick=function(){abrirConta();};$('adminDesktopLogout').onclick=function(){$('bLogoutHdr').click();};
 $('adminDesktopRefresh').onclick=function(){var b=this;b.disabled=true;b.textContent='Atualizando…';adminScopeCarregar(true).then(function(){adminDesktopRender();}).finally(function(){b.disabled=false;b.textContent='Atualizar';});};
