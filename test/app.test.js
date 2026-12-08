@@ -182,6 +182,24 @@ tflaky('slogan da configuração aparece no cabeçalho', { skip: pular }, async 
   await a.fechar();
 });
 
+tflaky('painel administrativo exibe o logo configurado e mantém CV sem imagem', { skip: pular }, async () => {
+  const arquivo = path.join(os.tmpdir(), 'validade-logo-indisponivel.html');
+  fs.writeFileSync(arquivo, montar({ nome: 'Validade', logo: 'https://logo.invalid/sem-logo.jpg' }).html);
+  for (const [url, temLogo] of [[URL_APP, true], ['file://' + arquivo, false]]) {
+    const a = await abrir({ url, antes: p => p.route(/^https?:/, r => r.abort()) });
+    try {
+      if (temLogo) await a.p.waitForFunction(() => document.querySelector('#adminDesktopLogo').naturalWidth > 0);
+      const marca = await a.p.evaluate(() => {
+        const img = document.querySelector('#adminDesktopLogo');
+        const texto = document.querySelector('#adminDesktopMark');
+        return { oculto: img.hidden, cv: getComputedStyle(texto).display !== 'none', texto: texto.textContent };
+      });
+      assert.deepStrictEqual(marca, { oculto: !temLogo, cv: !temLogo, texto: 'CV' });
+      assert.deepStrictEqual(a.erros, []);
+    } finally { await a.fechar(); }
+  }
+});
+
 tflaky('lê etiqueta GS1 (DataMatrix) e preenche os perecíveis', { skip: pular }, async () => {
   // simula o leitor nativo devolvendo o conteúdo do DataMatrix da etiqueta (peso 0,576 kg, validade 08/11/26)
   const cap = {};
