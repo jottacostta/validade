@@ -253,3 +253,47 @@ test('PostgreSQL: dois executores têm rondas próprias e os validadores revisam
   await db.exec('reset role');
   assert.equal((await db.query("select count(*)::int as n from public.checklist_assinaturas a join public.checklist_rondas r on r.id=a.ronda_id where r.estado='validada'")).rows[0].n, 2);
 });
+
+test('PostgreSQL: desativar o checklist da filial retira o acesso e reativar restaura', async () => {
+  await db.exec(fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261208134915_checklist_revogar_acesso_filial_inativa.sql'), 'utf8'));
+  const outraLoja = '20000000-0000-4000-8000-000000000002';
+  const configurar = ativo => db.query('select public.checklist_configurar_loja($1,$2,array[$3::uuid],$4,$5)',
+    [STORE, ativo, EXECUTOR, ENCARREGADO, SUBGERENTE]);
+  const modelo = async loja => (await db.query('select codigo from public.checklist_modelos where loja_id=$1 and ativo', [loja])).rows[0].codigo;
+  const listar = (tabela, filtro, valor) => db.query('select 1 from public.'+tabela+' where '+filtro+'=$1', [valor]);
+  const criar = (loja, dia, codigo) => db.query('select public.checklist_criar_ronda($1,$2,$3) as id', [loja, dia, codigo]);
+  const semAcesso = p => assert.rejects(p, { code: '42501' });
+  await db.exec('set role authenticated');
+  try {
+    await setActor(ADMIN);
+    const local = await modelo(STORE);
+    const outro = await modelo(outraLoja);
+    await configurar(true);
+    await setActor(EXECUTOR);
+    const ronda = (await criar(STORE, '2026-11-19', local)).rows[0].id;
+    const verificar = async esperado => {
+      assert.equal((await listar('checklist_acessos', 'loja_id', STORE)).rows.length, esperado, 'designação na aba Rondas');
+      assert.equal((await listar('checklist_modelos', 'codigo', local)).rows.length, esperado, 'modelo da filial');
+      assert.equal((await listar('checklist_rondas', 'id', ronda)).rows.length, esperado, 'ronda existente');
+    };
+    await verificar(1);
+    await setActor(ADMIN);
+    await configurar(false);
+    await setActor(EXECUTOR);
+    await verificar(0);
+    assert.equal((await db.query('select codigo from public.checklist_modelos where loja_id=$1 and codigo=$2 and ativo', [outraLoja, outro])).rows.length, 1, 'outra filial segue disponível');
+    await semAcesso(criar(STORE, '2026-11-20', local));
+    await semAcesso(db.query("select public.checklist_salvar_rascunho($1,'{}',null)", [ronda]));
+    await semAcesso(db.query('select public.checklist_submeter_ronda($1)', [ronda]));
+    await setActor(ENCARREGADO);
+    await semAcesso(db.query("select public.checklist_assinar_ronda($1,'encarregado','validada',null)", [ronda]));
+    await setActor(ADMIN);
+    assert.equal((await listar('checklist_rondas', 'id', ronda)).rows.length, 1, 'Administrador mantém acesso ao histórico');
+    await configurar(true);
+    await setActor(EXECUTOR);
+    await verificar(1);
+    assert.ok((await criar(STORE, '2026-11-20', local)).rows[0].id);
+  } finally {
+    await db.exec('reset role');
+  }
+});
