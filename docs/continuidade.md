@@ -240,6 +240,8 @@ em `src/app.html`, dentro de `#preferencesArea`):
 
 - 15/11 — Codex — Menu inferior em uma linha com rolagem horizontal. A aba Rondas continua condicionada à designação na filial.
 
+- 15/11 — Claude — Publicação do **Setor de Atuação** (registro histórico do PR #82): após o merge do PR #77, a migration `20261114103700_setor_perfil.sql` foi aplicada e a Edge Function `gerir-usuarios` foi publicada na versão 11, a partir do commit `6930cd8`. A mudança passou a persistir o campo `perfis.setor` e manteve a edição protegida. Este registro não indica a versão atual da função nem solicita reaplicar a migration.
+
 - 14/11 — Codex — Push de validade próxima passa a exibir o nome resumido no título e a data em formato brasileiro. A publicação depende do deploy da Edge Function `alertas`.
 
 - 13/11 — Codex — Botão Recolher nos cartões de Alertas para lotes e perecíveis sincronizados. Reutiliza a autorização por perfil e a RPC existente. Validação em celular real pendente.
