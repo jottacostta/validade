@@ -230,6 +230,8 @@ em `src/app.html`, dentro de `#preferencesArea`):
 
 ## 6. Diário (acrescente uma linha a cada mudança)
 
+- 08/12 — ChatGPT — O cabeçalho da Central Administrativa mostra o logo configurado; mantém “CV” se não houver imagem. Sem mudanças de permissões.
+
 - 15/11 — Codex — Ronda individual por executor, filial, data e modelo. A revisão continua por filial. A publicação requer `20261115213249_ronda_individual_por_usuario.sql`.
 
 - 15/11 — Codex — Texto das medições editável por pergunta e exibido nas próximas rondas. A publicação requer a migration `20261115161854_texto_temperaturas_checklist.sql`.
