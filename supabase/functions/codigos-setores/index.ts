@@ -36,8 +36,8 @@ Deno.serve(async (req) => {
     }
 
     const pin = acaoPin === "definir" && typeof body?.pin === "string" ? body.pin.trim() : "";
-    if (acaoPin === "definir" && !/^[0-9]{6,12}$/.test(pin)) {
-      return json({ error: "Digite um PIN de 6 a 12 números." }, 400);
+    if (acaoPin === "definir" && !/^[0-9]{6}$/.test(pin)) {
+      return json({ error: "Digite um PIN de 6 números." }, 400);
     }
 
     const secret = Deno.env.get("SETORES_PONTE_HMAC") ?? "";
