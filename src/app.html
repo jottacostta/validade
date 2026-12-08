@@ -1593,10 +1593,10 @@ th,.user-record-kpis small,.user-record-breakdown,.recall-audit-kpis small,
   <fieldset style="margin:16px 0">
     <legend><strong>PIN da filial</strong></legend>
     <p>O gerente usa esse PIN para pedir um código ao Gabriel. Não mande o PIN junto com o código.</p>
-    <label for="codigoSetoresPin">PIN (6 a 12 números)</label>
-    <input id="codigoSetoresPin" type="password" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="12" style="width:100%">
+    <label for="codigoSetoresPin">PIN (6 números)</label>
+    <input id="codigoSetoresPin" type="password" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="6" style="width:100%">
     <label for="codigoSetoresPinRepita">Repita o PIN</label>
-    <input id="codigoSetoresPinRepita" type="password" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="12" style="width:100%">
+    <input id="codigoSetoresPinRepita" type="password" inputmode="numeric" autocomplete="new-password" minlength="6" maxlength="6" style="width:100%">
     <button class="btn" id="codigoSetoresDefinirPin" type="button">Definir ou trocar PIN</button>
     <button class="btn sec" id="codigoSetoresApagarPin" type="button">Apagar PIN</button>
     <p id="codigoSetoresPinStatus" role="status" aria-live="polite"></p>
@@ -6300,8 +6300,8 @@ $('adminDesktopSettingsBack').onclick=function(){adminDesktopView('settings');};
     const nome=f.padStart(2,'0');
     const apagar=acao==='pin-revogar';
     const pin=apagar?undefined:campoPin.value.trim();
-    if(!apagar&&!/^[0-9]{6,12}$/.test(pin)){
-      pinStatus.textContent='Digite um PIN de 6 a 12 números.';campoPin.focus();return;
+    if(!apagar&&!/^[0-9]{6}$/.test(pin)){
+      pinStatus.textContent='Digite um PIN de 6 números.';campoPin.focus();return;
     }
     if(!apagar&&pin!==campoRepita.value.trim()){
       pinStatus.textContent='Os dois PINs precisam ser iguais.';campoRepita.focus();return;

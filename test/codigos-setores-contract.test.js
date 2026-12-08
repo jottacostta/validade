@@ -74,12 +74,12 @@ test('PIN: somente admin autenticado e sem troca pendente chega à ponte',async(
   assert.equal(h.calls.length,0);
 });
 
-test('PIN: aceita só texto com 6 a 12 dígitos e filial válida',async()=>{
+test('PIN: aceita só texto com exatamente 6 dígitos e filial válida',async()=>{
   const h=edgeHarness();
-  for(const pin of ['',syntheticPin.slice(1),syntheticPin.repeat(3),'12x456',123456,null]){
+  for(const pin of ['',syntheticPin.slice(1),syntheticPin+'0',syntheticPin.repeat(2),syntheticPin.repeat(3),'12x456',123456,null]){
     const response=await h.post({acao:'pin-definir',filial:'05',pin});
     assert.equal(response.status,400);
-    assert.deepEqual(await response.json(),{error:'Digite um PIN de 6 a 12 números.'});
+    assert.deepEqual(await response.json(),{error:'Digite um PIN de 6 números.'});
   }
   for(const filial of ['000','-5','05|06','1234567']){
     assert.equal((await h.post({acao:'pin-definir',filial,pin:syntheticPin})).status,400);
@@ -161,12 +161,19 @@ test('Central Administrativa: valida, salva, apaga e limpa o PIN ao fechar',asyn
     await open.click();
     assert.equal(await p.getAttribute('type'),'password');
     assert.equal(await q.getAttribute('autocomplete'),'new-password');
+    for(const campo of [p,q]){
+      assert.equal(await campo.getAttribute('minlength'),'6');
+      assert.equal(await campo.getAttribute('maxlength'),'6');
+    }
     await save.click();
     assert.match(await status.textContent(),/Informe o número/);
     await f.fill('05');
-    await p.fill('a');
-    await save.click();
-    assert.match(await status.textContent(),/6 a 12 números/);
+    for(const invalido of ['a',syntheticPin.slice(1),syntheticPin+'0',syntheticPin.repeat(2)]){
+      // Atribuição direta para testar também a validação além do limite do campo.
+      await p.evaluate((campo,v)=>{campo.value=v;},invalido);
+      await save.click();
+      assert.match(await status.textContent(),/6 números/);
+    }
     await p.fill(syntheticPin);
     await q.fill(syntheticPin.slice(1)+'0');
     await save.click();
