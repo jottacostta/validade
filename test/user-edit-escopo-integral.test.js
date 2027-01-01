@@ -164,7 +164,7 @@ test('Edge: resposta Auth e liberação de reserva são verificadas; falha incer
    const r=await run(admin,TARGET,'Ficticio!123',{},false,RESERVA,{},x=>x);
    return {...r,chamadas};
  };
- const sucesso=await mock(async()=>({error:null,data:{user:{id:TARGET}}}));
+ const sucesso=await mock(async(id,payload)=>{assert.equal(id,TARGET);assert.deepEqual(payload.app_metadata,{force_password_change:false});return {error:null,data:{user:{id:TARGET}}};});
  assert.equal(sucesso.senha_atualizada,true); assert.equal(sucesso.parcial,false); assert.equal(sucesso.chamadas,1);
  const rejeitada=await mock(async()=>({error:{status:422},data:null}));
  assert.equal(rejeitada.senha_atualizada,false); assert.equal(rejeitada.parcial,true); assert.equal(rejeitada.reserva_pendente,false); assert.equal(rejeitada.chamadas,1);
@@ -230,6 +230,7 @@ test('último administrador e exclusão concorrente: ator protegido até cascata
  await db.query('delete from auth.users where id=$1',[ADMIN2]);
  assert.equal((await row("select count(*)::int n from public.perfis where papel='admin'")).n,1);
  assert.equal((await row('select public.liberar_reserva_gestao_usuario($1) ok',[token])).ok,true);
+ await assert.rejects(db.query('delete from auth.users where id=$1',[ADMIN]),/último admin/);
 });
 test('criação: revalida ator/loja/hierarquia, vincula nova identidade e audita em um commit',async()=>{
  const token=u(93), novo=u(22), login='operador.novo';
@@ -262,6 +263,9 @@ test('criação: erro auditável reverte perfil e vínculos, mantém reserva at�
    assert.equal((await row('select count(*)::int n from public.loja_membros where user_id=$1',[novo])).n,0);
    assert.equal((await row('select fase from private.reservas_gestao_usuario where id=$1',[token])).fase,'reservada');
  } finally {await db.exec('drop trigger falha_criacao_audit on public.auditoria');}
+ assert.equal((await row('select public.reservar_compensacao_criacao($1,$2,$3) ok',[token,novo,'Nome'])).ok,true);
+ assert.equal((await row('select fase from private.reservas_gestao_usuario where id=$1',[token])).fase,'compensacao');
+ await assert.rejects(db.query('insert into public.loja_membros values($1,$2)',[B,novo]),/Gestão de conta/);
  await db.query('delete from auth.users where id=$1',[novo]);
  assert.equal((await row('select public.liberar_reserva_gestao_usuario($1) ok',[token])).ok,true);
 });
@@ -285,11 +289,12 @@ test('Edge: criação só chama Auth após reserva, compensa rollback conhecido 
  assert.ok(inicio>=0 && fim>inicio);
  const trecho=edge.slice(inicio,fim).replace('let uid: string | null','let uid');
  const run=new Function('admin','caller','usuario','papel','lojas','email','senha','nome','exigirTrocaSenha','empresa','setor','json','return (async()=>{'+trecho+'})()');
- const mock=async(reserva,finalizacao,authRet={error:null,data:{user:{id:u(30)}}})=>{
+ const mock=async(reserva,finalizacao,authRet={error:null,data:{user:{id:u(30)}}},compensacao=true)=>{
    let auth=0,exclusoes=0,liberacoes=0;
    const admin={rpc:async nome=>{
      if(nome==='reservar_criacao_usuario')return reserva;
      if(nome==='finalizar_criacao_usuario')return finalizacao;
+     if(nome==='reservar_compensacao_criacao')return {data:compensacao};
      liberacoes++;return {data:true,error:null};
    },auth:{admin:{createUser:async()=>{auth++;return authRet;},deleteUser:async()=>{exclusoes++;return {error:null};},getUserById:async()=>({error:{status:404}})}}};
    const r=await run(admin,{id:GERENTE},'novo','operador',[A],'novo@loja.validade','Ficticio!1','Nome',false,null,null,(body,status=200)=>({body,status}));
@@ -304,6 +309,44 @@ test('Edge: criação só chama Auth após reserva, compensa rollback conhecido 
  assert.equal(ok.body.ok,true);assert.equal(ok.auth,1);assert.equal(ok.liberacoes,1);assert.equal(ok.exclusoes,0);
  const rollback=await mock({data:true},{error:{code:'23503'}});
  assert.equal(rollback.status,500);assert.equal(rollback.exclusoes,1);assert.equal(rollback.liberacoes,1);
+ const adotado=await mock({data:true},{error:{code:'42501'}},{error:null,data:{user:{id:u(31)}}},false);
+ assert.equal(adotado.status,503);assert.equal(adotado.exclusoes,0);assert.equal(adotado.liberacoes,0);
  const perdido=await mock({data:true},{error:{code:'FETCH_ERROR'}});
  assert.equal(perdido.status,503);assert.equal(perdido.exclusoes,0);assert.equal(perdido.liberacoes,0);
+});
+test('conta nova já vinculada por outro fluxo: não finalizar, não autorizar compensação, preservar dados',async()=>{
+ for(const [token,novo,login,alterar] of [[u(95),u(25),'vinculo.estranho','vinculo'],[u(96),u(26),'perfil.alterado','perfil']]) {
+   assert.equal((await row('select public.reservar_criacao_usuario($1,$2,$3,$4,$5) ok',[GERENTE,token,login,'operador',[A]])).ok,true);
+   await db.query('insert into auth.users(id,email) values($1,$2)',[novo,login+'@loja.validade']);
+   // Reproduz um fluxo administrativo independente entre createUser e finalização.
+   await db.query("insert into public.perfis(id,nome,papel) values($1,$2,'operador')",[novo,alterar==='perfil'?'Nome alterado':'Nome original']);
+   if(alterar==='vinculo')await db.query('insert into public.loja_membros values($1,$2)',[B,novo]);
+   await assert.rejects(db.query('select public.finalizar_criacao_usuario($1,$2,$3,null,null)',[token,novo,'Nome original']),/foi modificada/);
+   assert.equal((await row('select public.reservar_compensacao_criacao($1,$2,$3) ok',[token,novo,'Nome original'])).ok,false);
+   assert.equal((await row('select fase from private.reservas_gestao_usuario where id=$1',[token])).fase,'reservada');
+   assert.equal((await row('select count(*)::int n from auth.users where id=$1',[novo])).n,1);
+   if(alterar==='vinculo')assert.equal((await row('select loja_id from public.loja_membros where user_id=$1',[novo])).loja_id,B);
+   else assert.equal((await row('select nome from public.perfis where id=$1',[novo])).nome,'Nome alterado');
+   // Somente o DBA resolve a pendência, sem apagar identidade adotada.
+   assert.equal((await row('select public.liberar_reserva_gestao_usuario($1) ok',[token])).ok,true);
+ }
+});
+test('admin direto revalidado depois do lock, inclusive escrita da RPC de permissões',async()=>{
+ await db.exec("grant insert,update,delete on public.papel_permissoes to authenticated");
+ await db.query("select set_config('test.uid',$1,false)",[GERENTE]);
+ await db.exec("set test.role='authenticated'; set role authenticated");
+ try {
+   await assert.rejects(db.query("insert into public.papel_permissoes values('analista','usuarios_gerenciar',false)"),/exige Administrador/);
+ } finally { await db.exec('reset role'); }
+ // Simula uma linha inicialmente autorizada pela política, mas revogada antes
+ // de o gatilho executado sob o lock revalidar o ator.
+ await db.exec('alter policy perfis_upd on public.perfis using(true) with check(true); set role authenticated');
+ try {
+   await assert.rejects(db.query("update public.perfis set nome='Nome proibido' where id=$1",[OTHER]),/exige Administrador/);
+ } finally {await db.exec('reset role; alter policy perfis_upd on public.perfis using(private.meu_papel()=\'admin\') with check(private.meu_papel()=\'admin\')');}
+ await db.query("select set_config('test.uid',$1,false)",[ADMIN]);
+ await db.exec('set role authenticated');
+ try {
+   await db.query("insert into public.papel_permissoes values('analista','usuarios_gerenciar',true)");
+ } finally {await db.exec("reset role; set test.role='service_role'");}
 });

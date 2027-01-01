@@ -114,7 +114,8 @@ a linha única, ação, fase, data, ator/alvo e, para criação, login reservado
 Se o gestor precisar perder acesso imediatamente, suspenda a conta pela API
 Admin de Auth (banimento) e revogue sessões pelo mecanismo administrativo
 autorizado; não remova a reserva para contornar o bloqueio. A suspensão do
-Auth não cancela uma requisição já enviada: confirme o desfecho antes de liberar.
+Auth não cancela uma requisição já enviada e JWTs existentes podem continuar
+válidos até expirarem; confirme o desfecho antes de liberar.
 Confirmar nos registros do Auth e da função que a requisição anterior terminou,
 avaliar se houve alteração e somente então remover a reserva específica em
 uma transação controlada, usando o mesmo advisory lock (72741601). Não remover

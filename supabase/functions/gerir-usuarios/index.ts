@@ -269,6 +269,12 @@ Deno.serve(async (req) => {
         // Somente SQLSTATE de rollback conhecido: não apagar se a resposta
         // foi perdida e o commit pode ter ocorrido.
         if (erroCadastro && /^[0-9A-Z]{5}$/.test(erroCadastro.code || "")) {
+          // O rollback não autoriza apagar outra identidade. Revalida que
+          // a conta nova permanece intacta e reserva também o alvo.
+          const { data: compensar, error: erroCompensar } = await admin.rpc("reservar_compensacao_criacao", {
+            p_reserva_id: reservaCriacao, p_target_id: uid, p_nome: nome,
+          });
+          if (erroCompensar || compensar !== true) return pendencia();
           const { error: erroExcluir } = await admin.auth.admin.deleteUser(uid);
           if (!erroExcluir || erroExcluir.status === 404) {
             const posterior = await admin.auth.admin.getUserById(uid);
@@ -427,7 +433,8 @@ Deno.serve(async (req) => {
           escritaAuthTentada = true;
           const resposta = await admin.auth.admin.updateUserById(id, {
             password: senha,
-            app_metadata: { ...(atual.data.user.app_metadata || {}), force_password_change: exigirTroca },
+            // GoTrue mescla app_metadata por chave; não reenvie outras chaves.
+            app_metadata: { force_password_change: exigirTroca },
           });
           serr = resposta.error || (resposta.data?.user?.id === id ? null : {});
           resultadoConhecido = !serr || [400, 401, 403, 404, 409, 422, 429].includes(serr.status || 0);

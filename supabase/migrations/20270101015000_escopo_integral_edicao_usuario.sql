@@ -10,7 +10,7 @@ create table private.reservas_gestao_usuario (
   usuario_criacao text,
   papel_criacao text,
   lojas_criacao uuid[],
-  fase text not null default 'reservada' check (fase in ('reservada','finalizada')),
+  fase text not null default 'reservada' check (fase in ('reservada','finalizada','compensacao')),
   criado_em timestamptz not null default now()
 );
 alter table private.reservas_gestao_usuario enable row level security;
@@ -61,7 +61,7 @@ begin
         -- pai em auth.users já não existe. Não libera DELETE de perfil ou
         -- vínculo diretamente, nem a exclusão do ator que autorizou.
         and not (
-          tg_op='DELETE' and r.acao='exclusao' and r.alvo_id=anterior
+          tg_op='DELETE' and (r.acao='exclusao' or (r.acao='criacao' and r.fase='compensacao')) and r.alvo_id=anterior
           and r.ator_id is distinct from anterior
           and not exists (select 1 from auth.users where id=anterior)
         )
@@ -126,6 +126,35 @@ $$;
 revoke all on function private.revalidar_membership_usuario() from public,anon,authenticated,service_role;
 create trigger revalidar_membership_usuario before insert or update or delete on public.loja_membros
   for each row execute function private.revalidar_membership_usuario();
+
+-- As escritas de perfil e definição de permissões autorizadas pela política
+-- (inclusive o RPC existente de admin) também revalidam o admin sob o lock,
+-- para que uma despromoção concorrente não use uma leitura anterior.
+create function private.revalidar_admin_gestao_usuario()
+returns trigger language plpgsql volatile security definer set search_path='' as $$
+declare papel_atual text;
+begin
+  if coalesce(auth.role(),'')='authenticated' then
+    select papel into papel_atual from public.perfis where id=auth.uid();
+    if papel_atual is distinct from 'admin' then
+      raise exception 'Gestão direta exige Administrador autorizado' using errcode='42501';
+    end if;
+  end if;
+  if tg_table_name='perfis' and tg_op<>'INSERT' then
+    if old.papel='admin' and (tg_op='DELETE' or new.papel is distinct from 'admin')
+       and not exists(select 1 from public.perfis where papel='admin' and id<>old.id) then
+      raise exception 'Não é possível remover ou rebaixar o último admin' using errcode='22023';
+    end if;
+  end if;
+  if tg_op='DELETE' then return old; end if;
+  return new;
+end;
+$$;
+revoke all on function private.revalidar_admin_gestao_usuario() from public,anon,authenticated,service_role;
+create trigger revalidar_admin_gestao_usuario before insert or update or delete on public.perfis
+  for each row execute function private.revalidar_admin_gestao_usuario();
+create trigger revalidar_admin_gestao_usuario before insert or update or delete on public.papel_permissoes
+  for each row execute function private.revalidar_admin_gestao_usuario();
 
 create function private.escopo_integral_usuario(p_ator uuid, p_alvo uuid)
 returns boolean language sql stable security definer set search_path='' as $$
@@ -259,6 +288,7 @@ returns boolean language plpgsql security definer set search_path='' as $$
 declare
   ator_papel text;
   alvo_papel text;
+  nome_ator text;
   teto integer;
   nivel integer;
 begin
@@ -269,7 +299,7 @@ begin
     raise exception 'Ator, alvo e reserva válidos são obrigatórios; não exclua a própria conta' using errcode='22023';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(72741601);
-  select papel into ator_papel from public.perfis where id=p_actor_id;
+  select papel,nome into ator_papel,nome_ator from public.perfis where id=p_actor_id;
   select papel into alvo_papel from public.perfis where id=p_target_id for update;
   teto := case ator_papel when 'admin' then 5 when 'gerente' then 3 when 'analista' then 2 when 'assistente' then 1 else 0 end;
   nivel := case alvo_papel when 'admin' then 5 when 'gerente' then 4 when 'analista' then 3 when 'assistente' then 2 when 'operador' then 1 when 'promotor' then 1 end;
@@ -293,6 +323,9 @@ begin
   end if;
   insert into private.reservas_gestao_usuario(id,ator_id,alvo_id,acao)
     values(p_reserva_id,p_actor_id,p_target_id,'exclusao');
+  insert into public.auditoria(user_id,usuario,papel,acao,detalhe)
+    values(p_actor_id,coalesce(nome_ator,p_actor_id::text),ator_papel,'solicitou_exclusao_usuario',
+      jsonb_build_object('alvo_id',p_target_id,'referencia',left(p_reserva_id::text,8)));
   return true;
 end;
 $$;
@@ -343,6 +376,20 @@ begin
 end;
 $$;
 
+-- Sem identidade intacta, não substituir o que outro operador já alterou e
+-- nunca apagar a conta automaticamente. Avaliado sob o mesmo lock de gestão.
+create function private.identidade_criacao_intacta(p_target_id uuid, p_usuario text, p_criado_em timestamptz, p_nome text)
+returns boolean language sql stable security definer set search_path='' as $$
+  select exists(select 1 from auth.users u where u.id=p_target_id
+      and u.email=p_usuario||'@loja.validade' and u.created_at>=p_criado_em)
+    and not exists(select 1 from public.loja_membros where user_id=p_target_id)
+    and not exists(select 1 from public.perfis pf where pf.id=p_target_id
+      and (pf.papel is distinct from 'operador' or pf.empresa is not null or pf.setor is not null
+        or pf.nome is distinct from btrim(p_nome)));
+$$;
+revoke all on function private.identidade_criacao_intacta(uuid,text,timestamptz,text)
+  from public, anon, authenticated, service_role;
+
 create function public.finalizar_criacao_usuario(p_reserva_id uuid,p_target_id uuid,p_nome text,p_empresa text,p_setor text)
 returns boolean language plpgsql security definer set search_path='' as $$
 declare
@@ -359,10 +406,9 @@ begin
   if r.fase='finalizada' then
     return r.alvo_id=p_target_id;
   end if;
-  if p_target_id is null or p_target_id=r.ator_id
-     or not exists(select 1 from auth.users u where u.id=p_target_id and u.email=r.usuario_criacao||'@loja.validade' and u.created_at>=r.criado_em)
-     or exists(select 1 from public.loja_membros where user_id=p_target_id) then
-    raise exception 'Identidade nova do Auth não corresponde à reserva' using errcode='42501';
+  if r.fase <> 'reservada' or p_target_id is null or p_target_id=r.ator_id
+     or not private.identidade_criacao_intacta(p_target_id,r.usuario_criacao,r.criado_em,p_nome) then
+    raise exception 'Identidade nova do Auth não corresponde à reserva ou foi modificada' using errcode='42501';
   end if;
   if p_nome is null or btrim(p_nome)='' or char_length(btrim(p_nome))>120 or p_nome ~ '[[:cntrl:]]'
      or (r.papel_criacao='promotor' and (p_empresa is null or btrim(p_empresa)=''))
@@ -379,6 +425,31 @@ begin
     values(r.ator_id,coalesce(nome_ator,r.ator_id::text),papel_ator,'criou_usuario',
       jsonb_build_object('usuario',r.usuario_criacao,'papel',r.papel_criacao,'lojas',cardinality(r.lojas_criacao)));
   update private.reservas_gestao_usuario set alvo_id=p_target_id,fase='finalizada' where id=r.id;
+  return true;
+end;
+$$;
+
+-- Uma falha SQL não autoriza automaticamente apagar a conta: o alvo pode
+-- ter sido assumido por outro cadastro. Só reserve a compensação se a mesma
+-- identidade recente ainda estiver intacta; depois, proteja também o alvo.
+create function public.reservar_compensacao_criacao(p_reserva_id uuid,p_target_id uuid,p_nome text)
+returns boolean language plpgsql security definer set search_path='' as $$
+declare
+  r private.reservas_gestao_usuario%rowtype;
+begin
+  if coalesce(auth.role(),'') <> 'service_role' then
+    raise exception 'Somente service_role pode reservar a compensação' using errcode='42501';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(72741601);
+  select * into r from private.reservas_gestao_usuario
+    where id=p_reserva_id and acao='criacao' and fase='reservada' for update;
+  if not found or p_target_id is null or p_target_id=r.ator_id
+     or not private.identidade_criacao_intacta(p_target_id,r.usuario_criacao,r.criado_em,p_nome)
+     or exists(select 1 from private.reservas_gestao_usuario outra where outra.id<>r.id
+       and p_target_id in (outra.ator_id,outra.alvo_id)) then
+    return false;
+  end if;
+  update private.reservas_gestao_usuario set alvo_id=p_target_id,fase='compensacao' where id=r.id;
   return true;
 end;
 $$;
@@ -402,6 +473,7 @@ revoke all on function public.editar_usuario_atomico(uuid,uuid,text,text,uuid[],
   public.reservar_exclusao_usuario(uuid,uuid,uuid),
   public.reservar_criacao_usuario(uuid,uuid,text,text,uuid[]),
   public.finalizar_criacao_usuario(uuid,uuid,text,text,text),
+  public.reservar_compensacao_criacao(uuid,uuid,text),
   public.liberar_reserva_gestao_usuario(uuid) from public, anon, authenticated;
 grant execute on function public.editar_usuario_atomico(uuid,uuid,text,text,uuid[],boolean,text,text,uuid),
   public.editar_usuario_atomico(uuid,uuid,text,text,uuid[],boolean,text,text),
@@ -410,6 +482,7 @@ grant execute on function public.editar_usuario_atomico(uuid,uuid,text,text,uuid
   public.reservar_exclusao_usuario(uuid,uuid,uuid),
   public.reservar_criacao_usuario(uuid,uuid,text,text,uuid[]),
   public.finalizar_criacao_usuario(uuid,uuid,text,text,text),
+  public.reservar_compensacao_criacao(uuid,uuid,text),
   public.liberar_reserva_gestao_usuario(uuid) to service_role;
 
 notify pgrst, 'reload schema';
