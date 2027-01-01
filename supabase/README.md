@@ -75,3 +75,57 @@ Me passe a **Project URL** e a **chave pública**. ⚠️ A `service_role`/`secr
 A camada no app: tela de **login (usuário + senha)**, tela de **escolher a loja**, e a
 **sincronização** (enviar/receber mudanças, conflito por `updated_at`). Faço assim que você me
 passar a **Project URL** + a **chave pública**, testando por partes.
+
+### Escopo de edição global de usuários e reserva de redefinição de senha
+
+A migration `20270101015000_escopo_integral_edicao_usuario.sql` separa dois casos:
+gestores autorizados podem atualizar os vínculos locais e preservar os demais,
+mas só alteram nome, papel, setor, empresa ou senha quando **todos** os vínculos
+do alvo pertencem ao seu escopo. O Administrador continua global e a hierarquia
+anterior permanece. Escrita REST direta em perfis fica restrita ao Administrador;
+a edição por gestor utiliza a Edge Function e RPC auditada.
+
+A redefinição por gestor (inclusive só de senha) agora cria uma reserva no mesmo
+commit que valida o cadastro. Alterações de perfil, vínculos e a permissão de
+gestão relevante são serializadas e recusadas enquanto a reserva protege o
+ator/alvo. A função libera a reserva apenas quando o Auth confirma sucesso ou
+rejeição conhecida. Falhas de rede/resultado incerto ou erro de liberação mantêm
+a reserva sem prazo de expiração automático, para evitar uma janela insegura.
+A troca da própria senha permanece independente.
+
+A exclusão de conta de terceiro usa a mesma reserva e revalida escopo integral,
+hierarquia e permissão de excluir. O trigger só abre exceção para a cascata do
+alvo cuja linha pai em auth.users já foi removida na transação Auth. DELETE
+direto de perfil/vínculo com a conta Auth existente continua recusado. A
+confirmação de ausência no Auth é obrigatória antes de confirmar a exclusão.
+
+**Publicação (depois da homologação isolada):** aplicar migration, publicar
+`gerir-usuarios`, atualizar o frontend e testar com contas/filiais fictícias
+autorizadas. As assinaturas de RPC antigas ainda editam cadastros, mas não
+permitem redefinições sem reserva; portanto, a redefinição antiga ficará
+temporariamente indisponível até a função atualizada. Não reverter a migration
+para código de autorização vulnerável; se houver problema, suspender a
+redefinição de terceiros e corrigir para frente.
+
+**Conciliação de incidente Auth:** o DBA autorizado pode consultar somente as
+reservas pendentes em `private.reservas_gestao_usuario`; nunca contém senha.
+A referência de oito caracteres exibida ao usuário deve ser confrontada com
+a linha única, ação, fase, data, ator/alvo e, para criação, login reservado.
+Se o gestor precisar perder acesso imediatamente, suspenda a conta pela API
+Admin de Auth (banimento) e revogue sessões pelo mecanismo administrativo
+autorizado; não remova a reserva para contornar o bloqueio. A suspensão do
+Auth não cancela uma requisição já enviada e JWTs existentes podem continuar
+válidos até expirarem; confirme o desfecho antes de liberar.
+Confirmar nos registros do Auth e da função que a requisição anterior terminou,
+avaliar se houve alteração e somente então remover a reserva específica em
+uma transação controlada, usando o mesmo advisory lock (72741601). Não remover
+reservas apenas por idade, não repetir senha durante a pendência e não liberar
+em massa. A reserva bloqueia apenas operações de gestão do ator/alvo e alteração
+da permissão de gestão/exclusão do papel relevante; o restante do app continua operando.
+
+Testes: `node --test test/user-edit-escopo-integral.test.js` (PostgreSQL PGlite
+com dados fictícios e resposta do Auth simulada); no ambiente de homologação,
+validar também chamada Auth real, cascata de Auth, compensação, suspensão e
+concorrência com duas conexões PostgreSQL em contas de teste. PGlite confirma
+a sequência de transações e gatilhos, mas não substitui teste de concorrência
+entre conexões nem valida os efeitos de uma chamada GoTrue de produção.

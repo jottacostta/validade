@@ -43,6 +43,7 @@ async function abrir({ dados, chave = 'validade_dados', respostas = [], opcoes =
   return { p, ctx, erros, dialogos, respostas, salvo, fechar: () => ctx.close() };
 }
 const lote = (id, val, qtd = 1, l = 'L1') => ({ id, lote: l, qtd, val });
+const offsetValidade = dias => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + dias); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
 
 tflaky('migra a chave antiga e junta UPC-A de 12 com 13 dígitos', { skip: pular }, async () => {
   const a = await abrir({ chave: 'validade_Controle de Validade', dados: {
@@ -738,7 +739,7 @@ tflaky('sincronização por loja: Jonatas vê o lote de William com setor e auto
       if (u.pathname === '/rest/v1/perfis') rows = [{ papel: 'operador', nome: 'Jonatas' }];
       if (method === 'GET' && u.pathname === '/rest/v1/catalogo' && u.searchParams.has('updated_at')) rows = [{ ean: '7891234567890', nome: 'Produto compartilhado', marca: '', img: '', updated_at: '2026-11-07T20:00:00Z' }];
       if (method === 'GET' && u.pathname === '/rest/v1/produtos') rows = [{ ean: '7891234567890', updated_at: '2026-11-07T20:00:00Z', deleted_at: null }];
-      if (method === 'GET' && u.pathname === '/rest/v1/lotes') rows = [{ id: 'lote-william', ean: '7891234567890', lote: 'FL05-W', qtd: 7, val: '2026-12-10', setor: 'Açougue', criado: 1, created_by: 'u1', created_by_nome: 'William', updated_at: '2026-11-07T20:00:00Z', deleted_at: null }];
+      if (method === 'GET' && u.pathname === '/rest/v1/lotes') rows = [{ id: 'lote-william', ean: '7891234567890', lote: 'FL05-W', qtd: 7, val: offsetValidade(10), setor: 'Açougue', criado: 1, created_by: 'u1', created_by_nome: 'William', updated_at: '2026-11-07T20:00:00Z', deleted_at: null }];
       return r.fulfill({ status: method === 'GET' ? 200 : 201, contentType: 'application/json', body: JSON.stringify(rows) });
     });
   }, null, { uid: 'u2', usuario: 'jonatas', nome: 'Jonatas' });
@@ -777,7 +778,7 @@ tflaky('cadastro do operador: lote e perecível enviam setor/local à RPC e arma
   await a.p.fill('#tCodigo', '7891234567890'); await a.p.click('#bBuscar');
   await a.p.waitForFunction(() => document.getElementById('pNome').value === 'Arroz');
   await a.p.uncheck('#pEmAreaVendas');
-  await a.p.fill('#pLote', 'L-W'); await a.p.fill('#pQtd', '4'); await a.p.fill('#pVal', '2026-12-20'); await a.p.selectOption('#pSetor', 'Mercearia');
+  await a.p.fill('#pLote', 'L-W'); await a.p.fill('#pQtd', '4'); await a.p.fill('#pVal', offsetValidade(20)); await a.p.selectOption('#pSetor', 'Mercearia');
   await a.p.click('#bSalvarLote');
   await a.p.waitForFunction(() => { const d=JSON.parse(localStorage.getItem('validade_dados')); return !!(d.prod['7891234567890']&&d.prod['7891234567890'].lotes.length); });
   assert.strictEqual(chamadas.lote.p_setor, 'Mercearia');
@@ -788,7 +789,7 @@ tflaky('cadastro do operador: lote e perecível enviam setor/local à RPC e arma
 
   await a.p.click('nav button[data-v="pere"]'); await a.p.click('#subPere button[data-s="reg"]');
   await a.p.fill('#tCodBal', '6019'); await a.p.click('#bBuscarBal');
-  await a.p.fill('#peDesc', 'Pernil'); await a.p.fill('#peSif', 'SIF-1'); await a.p.fill('#pePeso', '0.650'); await a.p.fill('#peVal', '2026-12-18'); await a.p.selectOption('#peSetor', 'Açougue');
+  await a.p.fill('#peDesc', 'Pernil'); await a.p.fill('#peSif', 'SIF-1'); await a.p.fill('#pePeso', '0.650'); await a.p.fill('#peVal', offsetValidade(18)); await a.p.selectOption('#peSetor', 'Açougue');
   assert.strictEqual(await a.p.isChecked('#peEmAreaVendas'), true);
   await a.p.click('#bSalvarPe');
   await a.p.waitForFunction(() => { const d=JSON.parse(localStorage.getItem('validade_dados')); return d.pere.regs.length===1; });
@@ -802,7 +803,7 @@ tflaky('cadastro do operador: lote e perecível enviam setor/local à RPC e arma
   await a.p.click('nav button[data-v="home"]'); await a.p.click('#homeRegister'); await a.p.click('#bTipoIndustrial');
   await a.p.fill('#tCodigo', '7891234567890'); await a.p.click('#bBuscar');
   await a.p.waitForFunction(() => document.getElementById('pNome').value === 'Arroz');
-  await a.p.fill('#pLote', 'L-OFFLINE'); await a.p.fill('#pQtd', '1'); await a.p.fill('#pVal', '2026-12-21'); await a.p.selectOption('#pSetor', 'Mercearia');
+  await a.p.fill('#pLote', 'L-OFFLINE'); await a.p.fill('#pQtd', '1'); await a.p.fill('#pVal', offsetValidade(21)); await a.p.selectOption('#pSetor', 'Mercearia');
   await a.p.uncheck('#pEmAreaVendas'); falharLote = true; await a.p.click('#bSalvarLote');
   await a.p.waitForFunction(() => { const d=JSON.parse(localStorage.getItem('validade_dados')||'{}'),q=JSON.parse(localStorage.getItem('validade_sync')||'{}').filaRegistros||[]; return !!(d.prod['7891234567890']&&d.prod['7891234567890'].lotes.some(x=>x.lote==='L-OFFLINE'))&&q.some(x=>x.payload&&x.payload.p_lote==='L-OFFLINE'&&x.payload.p_em_area_vendas===false); });
   let dadosOffline = await a.salvo(); const loteOffline = dadosOffline.prod['7891234567890'].lotes.find(x => x.lote === 'L-OFFLINE');
@@ -824,7 +825,7 @@ tflaky('compatibilidade de migration: mantém leitura quando as colunas novas ai
       if (u.pathname === '/rest/v1/perfis') return r.fulfill({ status: 200, contentType: 'application/json', body: '[{"papel":"operador","nome":"Jonatas"}]' });
       if (method === 'GET' && u.pathname === '/rest/v1/catalogo') return r.fulfill({ status: 200, contentType: 'application/json', body: '[{"ean":"7891234567890","nome":"Produto legado","updated_at":"2026-11-07T20:00:00Z"}]' });
       if (method === 'GET' && u.pathname === '/rest/v1/lotes' && u.searchParams.get('select').includes('setor')) return r.fulfill({ status: 400, contentType: 'application/json', body: '{"code":"PGRST204","message":"Could not find the setor column of lotes in the schema cache"}' });
-      if (method === 'GET' && u.pathname === '/rest/v1/lotes') { fallbackLote++; return r.fulfill({ status: 200, contentType: 'application/json', body: '[{"id":"old-lot","ean":"7891234567890","lote":"LEGADO","qtd":2,"val":"2026-12-10","created_by":"u1","updated_at":"2026-11-07T20:00:00Z","deleted_at":null}]' }); }
+      if (method === 'GET' && u.pathname === '/rest/v1/lotes') { fallbackLote++; return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{id:'old-lot',ean:'7891234567890',lote:'LEGADO',qtd:2,val:offsetValidade(10),created_by:'u1',updated_at:'2026-11-07T20:00:00Z',deleted_at:null}]) }); }
       if (method === 'GET' && u.pathname === '/rest/v1/pere_regs' && u.searchParams.get('select').includes('setor')) return r.fulfill({ status: 400, contentType: 'application/json', body: '{"code":"PGRST204","message":"Could not find the setor column of pere_regs in the schema cache"}' });
       if (method === 'GET' && u.pathname === '/rest/v1/pere_regs') { fallbackPere++; return r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }); }
       if (method === 'GET') return r.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
@@ -1075,6 +1076,7 @@ tflaky('gestão de usuários: admin redefine a senha e pode exigir troca no pró
   assert.strictEqual(payloadEditar.senha,'NovaSenha2026!');
   assert.strictEqual(payloadEditar.setor,'Frente de Loja');
   assert.strictEqual(payloadEditar.exigir_troca_senha,true);
+  for(const campo of ['nome','papel','lojas','empresa']) assert.equal(Object.hasOwn(payloadEditar,campo),false, 'campo inalterado não é enviado: '+campo);
   assert.deepStrictEqual(a.erros,[]);
   await a.fechar();
 });
@@ -2031,7 +2033,7 @@ tflaky('armazenamento cheio: a sincronização conclui, atualiza a tela e não r
       if (u.pathname === '/rest/v1/perfis') rows = [{ papel: 'operador', nome: 'Teste' }];
       if (method === 'GET' && u.pathname === '/rest/v1/catalogo' && u.searchParams.has('updated_at')) rows = [{ ean: '7891234567890', nome: 'Produto compartilhado', marca: '', img: '', updated_at: '2026-11-07T20:00:00Z' }];
       if (method === 'GET' && u.pathname === '/rest/v1/produtos') rows = [{ ean: '7891234567890', updated_at: '2026-11-07T20:00:00Z', deleted_at: null }];
-      if (method === 'GET' && u.pathname === '/rest/v1/lotes') rows = [{ id: 'lote-w', ean: '7891234567890', lote: 'FL05-W', qtd: 7, val: '2026-12-10', setor: 'Açougue', criado: 1, created_by: 'u1', created_by_nome: 'William', updated_at: '2026-11-07T20:00:00Z', deleted_at: null }];
+      if (method === 'GET' && u.pathname === '/rest/v1/lotes') rows = [{ id: 'lote-w', ean: '7891234567890', lote: 'FL05-W', qtd: 7, val: offsetValidade(10), setor: 'Açougue', criado: 1, created_by: 'u1', created_by_nome: 'William', updated_at: '2026-11-07T20:00:00Z', deleted_at: null }];
       return r.fulfill({ status: method === 'GET' ? 200 : 201, contentType: 'application/json', body: JSON.stringify(rows) });
     });
   }, null, semEspaco);
@@ -3361,7 +3363,6 @@ tflaky('Relatórios: gráfico mobile identifica quem fez mais registros e separa
 });
 
 
-const offsetValidade = dias => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + dias); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
 const dadoRetencao = () => {
   const loteTeste = (id, dias, extra = {}) => Object.assign(lote(id, offsetValidade(dias), 2, 'LOTE-'+id), { setor: 'Mercearia', created_by: 'u1', created_by_nome: 'Operador 1' }, extra);
   return {

@@ -6,7 +6,7 @@
 //   - gerente: lojas restritas aos vínculos individuais atribuídos pelo Administrador
 //   - admin:      faz tudo (papel, lojas, excluir)
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { buildScopedUserList, resolveListScope, filtrarResultadoEdicao } from "./scope.ts";
+import { buildScopedUserList, resolveListScope, filtrarResultadoEdicao, validarEscopoEdicao } from "./scope.ts";
 import { podeAdministrarPapel, podeAtribuirPapel } from "./hierarquia.ts";
 
 const cors = {
@@ -204,7 +204,7 @@ Deno.serve(async (req) => {
       const papel = String(body.papel || "operador");
       let lojas = Array.isArray(body.lojas) ? (body.lojas as unknown[]).map(String) : [];
       if (!validarUsuario(usuario)) return json({ error: "Usuário inválido: use 3 a 30 letras minúsculas, números ou . _ -" }, 400);
-      if (!nome) return json({ error: "Informe o nome do usuário." }, 400);
+      if (!nome || nome.length > 120 || /[\u0000-\u001f\u007f]/.test(nome)) return json({ error: "Informe o nome do usuário com até 120 caracteres válidos." }, 400);
       const e1 = validarSenha(senha, usuario); if (e1) return json({ error: e1 }, 400);
       if (!PAPEIS.includes(papel)) return json({ error: "Papel inválido." }, 400);
       if (!podeAtribuirPapel(papelCaller, gerenciaUsuarios, papel)) return json({ error: "Seu perfil não pode criar usuários com esse papel (Gerente até Analista; Analista até Assistente)." }, 403);
@@ -218,18 +218,73 @@ Deno.serve(async (req) => {
       if (!lojas.length) return json({ error: "Escolha pelo menos uma loja." }, 400);
       if (lojas.some((id) => !permit.has(id))) return json({ error: "Você tentou atribuir loja sem permissão." }, 403);
       const email = usuario + "@" + dominio;
-      const { data: novo, error: cerr } = await admin.auth.admin.createUser({ email, password: senha, email_confirm: true, user_metadata: { nome }, app_metadata: { force_password_change: exigirTrocaSenha } });
-      if (cerr || !novo?.user) {
-        const dup = /already|exist|registered/i.test(cerr?.message || "");
-        return json({ error: dup ? "Já existe um usuário com esse nome." : ("Não foi possível criar o usuário. " + (cerr?.message || "")) }, 400);
+      const reservaCriacao = crypto.randomUUID();
+      const { data: reservada, error: reservaErr } = await admin.rpc("reservar_criacao_usuario", {
+        p_actor_id: caller.id, p_reserva_id: reservaCriacao,
+        p_usuario: usuario, p_papel: papel, p_lojas: lojas,
+      });
+      if (reservaErr || reservada !== true) {
+        if (!reservaErr || !/^[0-9A-Z]{5}$/.test(reservaErr.code || "")) return json({
+          error: "A autorização do cadastro precisa de conciliação. Não repita até confirmação. Ref. " + reservaCriacao.slice(0, 8),
+          reserva_pendente: true, referencia: reservaCriacao.slice(0, 8),
+        }, 503);
+        return json({ error: reservaErr?.code === "55000"
+        ? "Gestão de conta em andamento ou pendente de conciliação. Consulte o Administrador."
+        : "Não foi possível confirmar a autorização do cadastro." },
+        reservaErr?.code === "42501" ? 403 : reservaErr?.code === "55000" ? 409 : 400);
       }
-      const uid = novo.user.id;
-      const { error: perfilErr } = await admin.from("perfis").upsert({ id: uid, nome, papel, ...(empresa !== null ? { empresa } : {}), setor: setor || null }, { onConflict: "id" });
-      if (perfilErr) { await admin.auth.admin.deleteUser(uid); return json({ error: "Falha ao criar perfil." }, 500); }
-      const { error: membroErr } = await admin.from("loja_membros").insert(lojas.map((lid) => ({ user_id: uid, loja_id: lid })));
-      if (membroErr) { await admin.auth.admin.deleteUser(uid); return json({ error: "Falha ao vincular usuário às lojas." }, 500); }
-      await audit("criou_usuario", { usuario, papel, lojas: lojas.length });
-      return json({ ok: true, id: uid });
+
+      const liberar = async () => {
+        try {
+          const { data, error } = await admin.rpc("liberar_reserva_gestao_usuario", { p_reserva_id: reservaCriacao });
+          return !error && data === true;
+        } catch { return false; }
+      };
+      const pendencia = () => json({ error: "O cadastro precisa de conciliação pelo Administrador. Não repita até confirmação. Ref. " + reservaCriacao.slice(0, 8),
+        reserva_pendente: true, referencia: reservaCriacao.slice(0, 8) }, 503);
+      let uid: string | null = null;
+      try {
+        const { data: novo, error: cerr } = await admin.auth.admin.createUser({ email, password: senha, email_confirm: true, user_metadata: { nome }, app_metadata: { force_password_change: exigirTrocaSenha } });
+        if (cerr || !novo?.user) {
+          if (cerr && [400, 401, 403, 409, 422, 429].includes(cerr.status || 0)) {
+            if (!await liberar()) return pendencia();
+            const dup = /already|exist|registered/i.test(cerr.message || "");
+            return json({ error: dup ? "Já existe um usuário com esse nome." : "Não foi possível criar o usuário." }, 400);
+          }
+          return pendencia();
+        }
+        uid = novo.user.id;
+      } catch { return pendencia(); }
+      if (!uid) return pendencia();
+      // A conta Auth recém-criada ainda não tem acesso às lojas; perfil,
+      // vínculos e auditoria são confirmados juntos neste RPC.
+      try {
+        const { data: concluido, error: erroCadastro } = await admin.rpc("finalizar_criacao_usuario", {
+          p_reserva_id: reservaCriacao, p_target_id: uid, p_nome: nome, p_empresa: empresa, p_setor: setor,
+        });
+        if (!erroCadastro && concluido === true) {
+          const liberada = await liberar();
+          return json({ ok: true, id: uid, reserva_pendente: !liberada, ...(!liberada ? { referencia: reservaCriacao.slice(0, 8) } : {}) });
+        }
+        // Somente SQLSTATE de rollback conhecido: não apagar se a resposta
+        // foi perdida e o commit pode ter ocorrido.
+        if (erroCadastro && /^[0-9A-Z]{5}$/.test(erroCadastro.code || "")) {
+          // O rollback não autoriza apagar outra identidade. Revalida que
+          // a conta nova permanece intacta e reserva também o alvo.
+          const { data: compensar, error: erroCompensar } = await admin.rpc("reservar_compensacao_criacao", {
+            p_reserva_id: reservaCriacao, p_target_id: uid, p_nome: nome,
+          });
+          if (erroCompensar || compensar !== true) return pendencia();
+          const { error: erroExcluir } = await admin.auth.admin.deleteUser(uid);
+          if (!erroExcluir || erroExcluir.status === 404) {
+            const posterior = await admin.auth.admin.getUserById(uid);
+            if (posterior.error?.status === 404 && await liberar()) {
+              return json({ error: "Falha no cadastro; conta de autenticação removida." }, 500);
+            }
+          }
+        }
+      } catch { /* resultado incerto: exige conciliação */ }
+      return pendencia();
     }
 
     if (acao === "trocar_senha_primeiro_acesso") {
@@ -271,7 +326,7 @@ Deno.serve(async (req) => {
       const edit = validarEdicaoBase(body);
       if (!edit.ok) return json({ error: edit.error }, 400);
       const id = edit.id;
-      const { data: alvo, error: alvoErr } = await admin.from("perfis").select("papel, nome, empresa").eq("id", id).single();
+      const { data: alvo, error: alvoErr } = await admin.from("perfis").select("papel, nome, empresa, setor").eq("id", id).single();
       if (alvoErr || !alvo) return json({ error: "Usuário não encontrado." }, 404);
       if (!PAPEIS.includes(alvo.papel)) return json({ error: "Papel atual do usuário é inválido." }, 500);
       const alvoAuth = await admin.auth.admin.getUserById(id);
@@ -279,7 +334,6 @@ Deno.serve(async (req) => {
       if (alvoAuth.error || !alvoUser) return json({ error: "Conta de autenticação do usuário não encontrada." }, 404);
       const usuarioEmail = alvoUser?.email || "";
       const usuarioNome = usuarioEmail.split("@")[0];
-      const appMeta = (alvoUser?.app_metadata as Record<string, unknown>) || {};
       const nome = edit.nome;
       const senha = edit.senha;
       const exigirTroca = edit.exigirTroca;
@@ -315,8 +369,15 @@ Deno.serve(async (req) => {
         if (escopoEdicaoPorMembership) {
           const { data: membrosAlvo, error: membrosAlvoErr } = await admin.from("loja_membros").select("loja_id").eq("user_id", id);
           if (membrosAlvoErr) return json({ error: "Não foi possível validar o escopo do usuário alvo." }, 500);
-          if (!(membrosAlvo || []).some((m: { loja_id: string }) => lojasPermitidasResult.permitidas.has(m.loja_id))) {
-            return json({ error: "Usuário alvo fora do escopo permitido." }, 403);
+          // Compatibilidade com clientes antigos que enviam perfil sem alteração.
+          // A RPC recalcula estes valores atuais na mesma transação da escrita.
+          const global = senha != null
+            || (nome != null && nome.replace(/\s+/g, " ").trim() !== alvo.nome)
+            || (papel != null && papel !== alvo.papel)
+            || (empresa != null && empresa !== alvo.empresa)
+            || (edit.setor != null && (edit.setor || null) !== (alvo.setor || null));
+          if (!validarEscopoEdicao(membrosAlvo, lojasPermitidasResult.permitidas, global)) {
+            return json({ error: "Usuário alvo fora do escopo permitido para esta alteração. Solicite ao Administrador se o perfil tiver outros vínculos." }, 403);
           }
         }
         if (lojas != null && lojas.some((lid) => !lojasPermitidasResult.permitidas.has(lid))) return json({ error: "Loja inválida ou sem permissão." }, 403);
@@ -324,6 +385,9 @@ Deno.serve(async (req) => {
 
       // Nome/papel/vínculos e sua auditoria são uma única transação no banco.
       // A senha só é chamada depois do commit porque Auth é um serviço externo.
+      // A reserva só é criada pela RPC após confirmar o cadastro e o escopo:
+      // mantém esses vínculos e permissões estáveis até o Auth responder.
+      const reservaSenha = senha != null ? crypto.randomUUID() : null;
       const { data: cadastro, error: cadastroErr } = await admin.rpc("editar_usuario_atomico", {
         p_actor_id: caller.id,
         p_target_id: id,
@@ -333,38 +397,80 @@ Deno.serve(async (req) => {
         p_senha_solicitada: senha != null,
         p_empresa: empresa,
         p_setor: edit.setor,
+        p_reserva_senha: reservaSenha,
       });
       if (cadastroErr || !cadastro || cadastro.ok !== true) {
+        if (reservaSenha && (!cadastroErr || !/^[0-9A-Z]{5}$/.test(cadastroErr.code || ""))) {
+          return json({ error: "A autorização da senha precisa de conciliação. Não repita até confirmação. Ref. " + reservaSenha.slice(0, 8),
+            reserva_pendente: true, referencia: reservaSenha.slice(0, 8) }, 503);
+        }
         return json({
           ok: false,
           cadastro_atualizado: false,
           lojas_atualizadas: false,
           senha_atualizada: false,
           parcial: false,
-          error: "Não foi possível atualizar o cadastro; nenhuma alteração de cadastro foi confirmada.",
-        }, 400);
+          error: cadastroErr?.code === "55000"
+            ? "Gestão de conta em andamento ou pendente de conciliação. Consulte o Administrador."
+            : "Não foi possível atualizar o cadastro; nenhuma alteração de cadastro foi confirmada.",
+        }, cadastroErr?.code === "42501" ? 403 : cadastroErr?.code === "55000" ? 409 : 400);
       }
       const cadastroVisivel = filtrarResultadoEdicao(cadastro, escopoTotal, permitidasNaResposta);
       if (senha == null) return json({ ...cadastroVisivel, senha_atualizada: false, parcial: false }, 200);
 
-      const { error: serr } = await admin.auth.admin.updateUserById(id, {
-        password: senha,
-        app_metadata: { ...appMeta, force_password_change: exigirTroca },
-      });
-      if (serr) {
+      // Não liberar uma reserva com resultado desconhecido (falha de rede, 5xx).
+      // O administrador pode conciliá-la no banco após verificar o Auth.
+      let serr: { status?: number } | null = null;
+      let resultadoConhecido = false;
+      let escritaAuthTentada = false;
+      try {
+        const atual = await admin.auth.admin.getUserById(id);
+        if (atual.error || atual.data?.user?.id !== id) {
+          // Nenhuma escrita Auth foi tentada.
+          serr = {};
+          resultadoConhecido = true;
+        } else {
+          escritaAuthTentada = true;
+          const resposta = await admin.auth.admin.updateUserById(id, {
+            password: senha,
+            // GoTrue mescla app_metadata por chave; não reenvie outras chaves.
+            app_metadata: { force_password_change: exigirTroca },
+          });
+          serr = resposta.error || (resposta.data?.user?.id === id ? null : {});
+          resultadoConhecido = !serr || [400, 401, 403, 404, 409, 422, 429].includes(serr.status || 0);
+        }
+      } catch {
+        serr = {};
+        resultadoConhecido = !escritaAuthTentada;
+      }
+      let reservaLiberada = false;
+      if (resultadoConhecido) {
+        try {
+          const { data: liberada, error: erroLiberar } = await admin.rpc("liberar_reserva_gestao_usuario", {
+            p_reserva_id: reservaSenha,
+          });
+          reservaLiberada = !erroLiberar && liberada === true;
+        } catch { /* falha fechada: reserva mantida para conciliação */ }
+      }
+      if (serr || !reservaLiberada) {
         return json({
           ...cadastroVisivel,
           ok: true,
           cadastro_atualizado: true,
-          senha_atualizada: false,
+          senha_atualizada: !serr,
           parcial: true,
-          aviso: "Cadastro e lojas atualizados, mas não foi possível alterar a senha. Tente alterar somente a senha novamente.",
+          reserva_pendente: !reservaLiberada,
+          ...(!reservaLiberada && reservaSenha ? { referencia: reservaSenha.slice(0, 8) } : {}),
+          aviso: reservaLiberada
+            ? "Cadastro e lojas atualizados, mas não foi possível alterar a senha. Tente alterar somente a senha novamente."
+            : "A redefinição precisa de conciliação pelo Administrador. Não repita até confirmação. Ref. " + (reservaSenha || "").slice(0, 8),
         }, 200);
       }
       return json({ ...cadastroVisivel, ok: true, senha_atualizada: true, parcial: false }, 200);
     }
 
     if (acao === "excluir") {
+      if (typeof body.id !== "string" || !UUID.test(body.id)) return json({ error: "Usuário informado inválido." }, 400);
       if (ehOperador) return json({ error: "Sem permissão para excluir usuários." }, 403);
       let podeExcluir = ehAdmin;
       if (!ehAdmin) {
@@ -374,7 +480,8 @@ Deno.serve(async (req) => {
       }
       if (!podeExcluir) return json({ error: "Seu perfil não tem permissão para excluir usuários." }, 403);
       if (!ehAdmin) {
-        const { data: targetStores } = await admin.from("loja_membros").select("loja_id").eq("user_id", String(body.id || ""));
+        const { data: targetStores, error: targetStoresErr } = await admin.from("loja_membros").select("loja_id").eq("user_id", String(body.id || ""));
+        if (targetStoresErr) return json({ error: "Não foi possível validar o escopo do usuário alvo." }, 500);
         const allowedStores = await lojasPermitidas();
         if (!targetStores || targetStores.length === 0) return json({ error: "Não é possível excluir usuário sem vínculo de loja; valide o cadastro com Administrador." }, 403);
         if (targetStores.some((m: { loja_id: string }) => !allowedStores.has(m.loja_id))) return json({ error: "Gerente não pode excluir usuário de loja fora do seu escopo." }, 403);
@@ -392,10 +499,47 @@ Deno.serve(async (req) => {
         if ((count || 0) <= 1) return json({ error: "Não é possível excluir o último admin." }, 400);
       }
       const nomeAlvo = ((await admin.auth.admin.getUserById(id)).data?.user?.email || "").split("@")[0];
-      const { error: derr } = await admin.auth.admin.deleteUser(id);
-      if (derr) return json({ error: "Não foi possível excluir. " + derr.message }, 400);
+      const reservaExclusao = crypto.randomUUID();
+      const { data: reservada, error: reservaErr } = await admin.rpc("reservar_exclusao_usuario", {
+        p_actor_id: caller.id, p_target_id: id, p_reserva_id: reservaExclusao,
+      });
+      if (reservaErr || reservada !== true) {
+        if (!reservaErr || !/^[0-9A-Z]{5}$/.test(reservaErr.code || "")) return json({
+          error: "A autorização da exclusão precisa de conciliação. Não repita até confirmação. Ref. " + reservaExclusao.slice(0, 8),
+          reserva_pendente: true, referencia: reservaExclusao.slice(0, 8),
+        }, 503);
+        return json({ error: reservaErr?.code === "55000"
+          ? "Gestão de conta em andamento ou pendente de conciliação. Consulte o Administrador."
+          : "Não foi possível confirmar a autorização para exclusão." },
+          reservaErr?.code === "42501" ? 403 : reservaErr?.code === "55000" ? 409 : 400);
+      }
+      // A reserva permite somente a cascata do alvo removido em auth.users.
+      let exclusaoConfirmada = false;
+      let recusaConhecida = false;
+      try {
+        const { error: derr } = await admin.auth.admin.deleteUser(id);
+        recusaConhecida = !!derr && [400, 401, 403, 409, 422, 429].includes(derr.status || 0);
+        if (!derr || derr.status === 404) {
+          const posterior = await admin.auth.admin.getUserById(id);
+          exclusaoConfirmada = posterior.error?.status === 404;
+        }
+      } catch { /* resultado incerto: preservar reserva até conciliação */ }
+      let reservaLiberada = false;
+      if (exclusaoConfirmada || recusaConhecida) {
+        try {
+          const { data: liberada, error: erroLiberar } = await admin.rpc("liberar_reserva_gestao_usuario", {
+            p_reserva_id: reservaExclusao,
+          });
+          reservaLiberada = !erroLiberar && liberada === true;
+        } catch { /* falha fechada */ }
+      }
+      if (!exclusaoConfirmada) {
+        return json({ error: reservaLiberada ? "Não foi possível excluir o usuário."
+          : "A exclusão precisa de conciliação pelo Administrador. Não repita até confirmação. Ref. " + reservaExclusao.slice(0, 8),
+          reserva_pendente: !reservaLiberada, ...(!reservaLiberada ? { referencia: reservaExclusao.slice(0, 8) } : {}) }, reservaLiberada ? 400 : 503);
+      }
       await audit("excluiu_usuario", { alvo: nomeAlvo });
-      return json({ ok: true });
+      return json({ ok: true, reserva_pendente: !reservaLiberada, ...(!reservaLiberada ? { referencia: reservaExclusao.slice(0, 8) } : {}) });
     }
 
     return json({ error: "Ação desconhecida." }, 400);
