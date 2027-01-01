@@ -129,3 +129,68 @@ validar também chamada Auth real, cascata de Auth, compensação, suspensão e
 concorrência com duas conexões PostgreSQL em contas de teste. PGlite confirma
 a sequência de transações e gatilhos, mas não substitui teste de concorrência
 entre conexões nem valida os efeitos de uma chamada GoTrue de produção.
+
+### Recuperação de senha sem e-mail
+
+O login usa `usuario@loja.validade`, endereço interno; não enviamos e-mail.
+No cadastro de usuário, somente Administrador autenticado gera ou revoga um
+código individual. Confirme a identidade do funcionário antes de entregá-lo
+por um canal reservado; ele vale 1 hora, tem 128 bits aleatórios, é exibido
+somente ao emitir, e uma nova emissão invalida a anterior. O banco guarda
+somente SHA-256 do código, nunca seu conteúdo; a auditoria não registra o código
+nem a nova senha. A opção "Esqueci minha senha" solicita usuário, código e nova
+senha com confirmação. Nenhum usuário recebe acesso ou sessão automaticamente.
+
+Publicação **somente após autorização e CI verde**, depois da migration de
+gestão integral (#112), em três etapas:
+
+1. Aplicar `20270101022815_recuperacao_senha_codigo_admin.sql` no Supabase.
+2. Publicar a Edge Function `recuperar-senha` com `index.ts` e `handler.mjs`.
+   A recuperação deve funcionar sem sessão, portanto usar `verify_jwt=false`;
+   a própria função exige `auth.getUser(jwt)` na emissão/revogação e a RPC
+   revalida Admin sob o lock. As quatro RPCs só concedem EXECUTE ao service_role.
+   Nunca embutir secret/service_role no cliente.
+3. Publicar o frontend com `node build.js`, confirmar em homologação isolada
+   (código válido, expirado, já usado, revogado e de outro usuário; recusa de
+   emissão por não-admin; duas tentativas simultâneas; limpar dados fictícios).
+
+A validação do código é genérica (não revela existência de conta), com limite
+de 8 pedidos por usuário/minuto e 300 por minuto no total; o limite global
+também limita a criação de buckets. Uma tentativa válida consome o código
+antes de chamar Auth e reserva o alvo/emissor no mesmo lock de gestão de
+usuários. Senha alterada desde a emissão, mudança de papel do alvo, conta
+suspensa ou demissão do emissor invalidam o código. Mesmo que Auth recuse a
+senha, o código consumido não volta a valer; solicite outro. Se houver
+timeout/resultado incerto, o código permanece consumido e a reserva bloqueia
+nova gestão da conta até conciliação, como a regra de #112. O código e a senha
+não são salvos na sessão nem em localStorage do navegador. A nova senha é
+definida por Auth Admin e não exige troca no primeiro acesso. GoTrue
+`UpdatePassword(tx,nil)` revoga as sessões de atualização do usuário, mas
+JWTs existentes podem continuar válidos até sua expiração. Não prometer
+revogação instantânea de JWT. O endpoint não reativa contas suspensas.
+
+Referência oficial do comportamento Auth: [GoTrue adminUserUpdate](https://github.com/supabase/auth/blob/v2.201.0/internal/api/admin.go) e [UpdatePassword](https://github.com/supabase/auth/blob/v2.201.0/internal/models/user.go), [sessões](https://supabase.com/docs/guides/auth/sessions).
+Os fluxos normais de troca de senha com sessão não dependem de código; como o
+Auth é um serviço externo, uma alteração direta do Auth fora dos fluxos
+reservados não é bloqueada por um lock de gestão da aplicação.
+
+Testes locais: `node --test test/recuperacao-senha.test.js` (PGlite e Auth
+simulado), `node --test --test-name-pattern='recuperação:' test/app.test.js`
+(Playwright) e a suíte completa `npm test`. Nenhuma identidade real ou
+serviço externo usado nesses testes.
+
+Validação real isolada e opcional (Linux x86-64, Node 20+, sem credenciais
+de produção): instale `embedded-postgres@17.12.0-beta.19` e `pg@8.16.3`
+localmente com `npm install --no-save --package-lock=false`; execute:
+
+- `node --test test/integration/recuperacao-pg.cjs` (duas conexões reais).
+- Baixe o GoTrue oficial v2.201.0, artefato `auth-v2.201.0-amd64.tar.xz`,
+  confira SHA-256 `6a2110cdb80b5931993e9def0c01c0e844d4aa5eef70753343d336c1dd87e63c`
+  no [release oficial](https://github.com/supabase/auth/releases/tag/v2.201.0)
+  e extraia em pasta de teste. Execute
+  `GOTRUE_TEST_BIN_DIR=/caminho/extraido node --test test/integration/recuperacao-auth.cjs`.
+
+Os dois roteiros criam bancos descartáveis vinculados somente a 127.0.0.1
+(portas 55483-55485), usam identidades fictícias e removem os dados temporários.
+O segundo testa Admin JWT real, troca efetiva da senha, recusa da senha e
+do refresh token antigos, preservação de metadados e proteção contra replay.

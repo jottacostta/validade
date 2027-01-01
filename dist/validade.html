@@ -2454,6 +2454,11 @@ th,.user-record-kpis small,.user-record-breakdown,.recall-audit-kpis small,
     <label class="f" for="editarSetor">Setor de Atuação (opcional)</label><input id="editarSetor" maxlength="120">
     <div id="editarEmpresaWrap" hidden><label class="f" for="editarEmpresa">Empresa</label><input id="editarEmpresa" autocomplete="organization" maxlength="120"></div>
     <div id="editarLojasWrap"><div class="f">Lojas vinculadas</div><input id="editarLojasBusca" type="search" placeholder="Buscar loja"><div id="editarLojasAcoes"><button type="button" class="btn sec" id="editarMarcarVisiveis">Marcar lojas visíveis</button><button type="button" class="btn sec" id="editarDesmarcarVisiveis">Desmarcar visíveis</button></div><div id="editarLojasResumo"></div><div id="editarLojas"></div></div>
+    <section id="editarRecuperacaoWrap" hidden style="margin:12px 0;padding:10px;border:1px solid var(--bd);border-radius:8px">
+      <h3>Recuperação de senha</h3><p>Gere um código de uso único válido por 1 hora. Confirme a identidade do usuário antes de compartilhar por um canal seguro.</p>
+      <div class="row"><button type="button" class="btn sec" id="bGerarCodigoSenha">Gerar código</button><button type="button" class="btn sec" id="bRevogarCodigoSenha">Revogar código</button></div>
+      <div id="codigoSenhaResultado" hidden><label class="f" for="codigoSenhaGerado">Código de recuperação</label><input id="codigoSenhaGerado" readonly autocomplete="off" spellcheck="false"><button type="button" class="btn sec" id="bCopiarCodigoSenha">Copiar código</button><p id="codigoSenhaValidade"></p><p>O código será mostrado somente agora. Não o compartilhe em grupos.</p></div>
+    </section>
     <div id="editarUsuarioStatus" class="aviso" role="status" aria-live="polite" hidden></div>
     <div class="row" style="margin-top:14px"><button class="btn sec" id="cancelarEditarUsuario">Cancelar</button><button class="btn" id="salvarEditarUsuario">Salvar alterações</button></div>
   </div>
@@ -2479,6 +2484,17 @@ th,.user-record-kpis small,.user-record-breakdown,.recall-audit-kpis small,
     </div>
     <div id="cErro" class="aviso da" style="display:none;margin-top:4px;margin-bottom:12px"></div>
     <button class="btn big" id="bEntrar">Entrar</button>
+    <button type="button" class="btn sec big" id="bEsqueciSenha" style="margin-top:8px">Esqueci minha senha</button>
+  </div>
+  <div id="conta-recuperacao" style="display:none"><h2>Recuperar senha</h2>
+    <p style="color:rgba(255,255,255,.82)">Solicite ao Administrador um código individual. Ele vale 1 hora e pode ser usado uma única vez.</p>
+    <div class="gate-field"><input id="rUsuario" autocapitalize="none" autocomplete="username" maxlength="30" aria-label="Usuário" placeholder="Usuário"></div>
+    <div class="gate-field"><input id="rCodigo" type="password" autocapitalize="none" autocomplete="off" spellcheck="false" maxlength="32" aria-label="Código de recuperação" placeholder="Código de recuperação"></div>
+    <div class="gate-field"><input id="rSenha" type="password" autocomplete="new-password" aria-label="Nova senha" placeholder="Nova senha"></div>
+    <div class="gate-field"><input id="rConfirma" type="password" autocomplete="new-password" aria-label="Confirme a nova senha" placeholder="Confirme a nova senha"></div>
+    <div id="rErro" class="aviso da" role="status" aria-live="polite" style="display:none;margin-bottom:12px"></div>
+    <button type="button" class="btn big" id="bRecuperarSenha">Redefinir senha</button>
+    <button type="button" class="btn sec big" id="bVoltarRecuperacao" style="margin-top:8px">Voltar ao login</button>
   </div>
   <div id="conta-trocaSenha" style="display:none"><h2>Primeiro acesso</h2><p style="color:rgba(255,255,255,.82)">Por segurança, crie uma nova senha para continuar.</p><div class="gate-field"><input id="cNovaSenha" type="password" autocomplete="new-password" placeholder="Nova senha" aria-label="Nova senha"></div><div class="gate-field"><input id="cConfirmaSenha" type="password" autocomplete="new-password" placeholder="Confirme a nova senha" aria-label="Confirme a nova senha"></div><div id="cTrocaErro" class="aviso da" style="display:none;margin-bottom:12px"></div><button class="btn big" id="bTrocarSenhaPrimeiroAcesso">Alterar senha</button><button class="btn sec big" id="bSairTrocaSenha" style="margin-top:8px">Sair</button></div><div id="conta-lojas" style="display:none">
     <h2>Escolha a loja</h2>
@@ -6613,8 +6629,8 @@ function sbReq(path,opt){opt=opt||{};
 function sbLogin(user,pass){return sbReq('/auth/v1/token?grant_type=password',{method:'POST',auth:false,body:{email:user+'@'+DOM_LOGIN,password:pass}})
   .then(function(r){if(!r.ok||!r.dados||!r.dados.access_token)throw new Error((r.dados&&(r.dados.error_description||r.dados.msg||r.dados.error))||'Usuário ou senha inválidos');
     var u=r.dados.user||{},meta=u.app_metadata||{};SESS={access_token:r.dados.access_token,refresh_token:r.dados.refresh_token,expira:Date.now()+((r.dados.expires_in||3600)*1000),usuario:user,email:u.email,uid:u.id,loginEm:Date.now(),lojaId:null,lojaNome:null,forcePasswordChange:meta.force_password_change===true};salvarSess();return SESS;});}
-function sbLogout(escopo){limparRelatorioAvisos();fecharRede();var token=SESS&&SESS.access_token;SESS=null;sessaoFoto();abrirFotoDetalhe(null);papelConfirmado=false;atualizarModoDesktopAdmin();salvarSess();refreshSessaoEmAndamento=null;try{localStorage.removeItem('validade_ultima_loja');}catch(e){}if(token&&sbOn()){return fetch(CFG.supaUrl+'/auth/v1/logout'+(escopo==='local'?'?scope=local':''),{method:'POST',headers:{apikey:CFG.supaKey,Authorization:'Bearer '+token}}).catch(function(e){console.warn('Falha ao invalidar sessão remota (sessão local já encerrada):',e);});}return Promise.resolve();}
-function sairParaLogin(motivo){if(typeof checklistLimparAcesso==='function')checklistLimparAcesso();notificacoesCache=[];notificacoesConsultadasEm=0;notificacoesEscopoCache='';atualizarBannerAlertaSistema();sbLogout(typeof motivo==='string'?'local':undefined);try{history.replaceState({loggedOut:true},'',location.href.split('#')[0]);}catch(e){}var modal=$('conta');if(modal)modal.classList.add('on');mostrarLoginForm();contaCard();atualizarBotaoLogout();atualizarGate();if(typeof motivo==='string'){$('cErro').textContent=motivo;$('cErro').style.display='';}else toast('Você saiu');}
+function sbLogout(escopo){limparCodigoRecuperacao();limparFormularioRecuperacao();limparRelatorioAvisos();fecharRede();var token=SESS&&SESS.access_token;SESS=null;sessaoFoto();abrirFotoDetalhe(null);papelConfirmado=false;atualizarModoDesktopAdmin();salvarSess();refreshSessaoEmAndamento=null;try{localStorage.removeItem('validade_ultima_loja');}catch(e){}if(token&&sbOn()){return fetch(CFG.supaUrl+'/auth/v1/logout'+(escopo==='local'?'?scope=local':''),{method:'POST',headers:{apikey:CFG.supaKey,Authorization:'Bearer '+token}}).catch(function(e){console.warn('Falha ao invalidar sessão remota (sessão local já encerrada):',e);});}return Promise.resolve();}
+function sairParaLogin(motivo){limparCodigoRecuperacao();if(typeof checklistLimparAcesso==='function')checklistLimparAcesso();notificacoesCache=[];notificacoesConsultadasEm=0;notificacoesEscopoCache='';atualizarBannerAlertaSistema();sbLogout(typeof motivo==='string'?'local':undefined);try{history.replaceState({loggedOut:true},'',location.href.split('#')[0]);}catch(e){}var modal=$('conta');if(modal)modal.classList.add('on');mostrarLoginForm();contaCard();atualizarBotaoLogout();atualizarGate();if(typeof motivo==='string'){$('cErro').textContent=motivo;$('cErro').style.display='';}else toast('Você saiu');}
 function sbLojas(){return sbReq('/rest/v1/lojas?select=id,nome&order=nome.asc').then(function(r){if(!r.ok)throw new Error('falha');return Array.isArray(r.dados)?r.dados:[];});}
 /* ───── catálogo compartilhado (EAN → nome), entre todas as lojas ───── */
 var SYNC={};try{SYNC=JSON.parse(localStorage.getItem('validade_sync')||'{}')||{};}catch(e){}
@@ -6743,9 +6759,21 @@ function backupNuvem(){if(!sbOn()||!logado()||!SESS.lojaId||backupEmAndamento)re
   }).catch(function(){return -1;}).then(function(x){backupEmAndamento=false;return x;});}
 function abrirConta(){if(!sbOn()){toast('Sincronização não configurada');return;}$('conta').classList.add('on');if(logado()){if(SESS.forcePasswordChange)mostrarTrocaSenhaPrimeiroAcesso();else mostrarLojas();}else mostrarLoginForm();}
 function fecharConta(){if(precisaLogin())return;$('conta').classList.remove('on');}
+var recuperacaoSeq=0,codigoRecuperacaoSeq=0,codigoRecuperacaoTimer=null;
+function limparFormularioRecuperacao(){
+  recuperacaoSeq++;$('conta-recuperacao').style.display='none';$('rUsuario').value='';$('rCodigo').value='';$('rSenha').value='';$('rConfirma').value='';$('rErro').style.display='none';$('bRecuperarSenha').disabled=false;$('bVoltarRecuperacao').disabled=false;
+}
+function limparCodigoRecuperacao(){
+  codigoRecuperacaoSeq++;if(codigoRecuperacaoTimer){clearTimeout(codigoRecuperacaoTimer);codigoRecuperacaoTimer=null;}
+  $('codigoSenhaGerado').value='';$('codigoSenhaResultado').hidden=true;$('codigoSenhaValidade').textContent='';$('bGerarCodigoSenha').disabled=false;$('bRevogarCodigoSenha').disabled=false;
+}
+function mostrarFormularioRecuperacao(){
+  if(logado()||$('bEntrar').disabled)return;
+  limparFormularioRecuperacao();$('rUsuario').value=$('cUser').value.trim();$('cPass').value='';$('conta-login').style.display='none';$('conta-lojas').style.display='none';$('conta-trocaSenha').style.display='none';$('conta-recuperacao').style.display='';$('rUsuario').focus();
+}
 function captchaErro(msg){var e=$('cErro');e.textContent=msg;e.style.display='';}
-function mostrarLoginForm(){$('conta-login').style.display='';$('conta-lojas').style.display='none';$('conta-trocaSenha').style.display='none';$('cErro').style.display='none';$('cPass').value='';$('cPass').type='password';$('cEye').classList.remove('off');setTimeout(function(){$('cUser').focus();},120);}
-function mostrarTrocaSenhaPrimeiroAcesso(){$('conta-login').style.display='none';$('conta-lojas').style.display='none';$('conta-trocaSenha').style.display='';$('cTrocaErro').style.display='none';$('cNovaSenha').value='';$('cConfirmaSenha').value='';$('bVoltarLoja').style.display='none';setTimeout(function(){$('cNovaSenha').focus();},120);}
+function mostrarLoginForm(){limparFormularioRecuperacao();$('conta-login').style.display='';$('conta-lojas').style.display='none';$('conta-trocaSenha').style.display='none';$('cErro').style.display='none';$('cPass').value='';$('cPass').type='password';$('cEye').classList.remove('off');setTimeout(function(){$('cUser').focus();},120);}
+function mostrarTrocaSenhaPrimeiroAcesso(){limparFormularioRecuperacao();$('conta-login').style.display='none';$('conta-lojas').style.display='none';$('conta-trocaSenha').style.display='';$('cTrocaErro').style.display='none';$('cNovaSenha').value='';$('cConfirmaSenha').value='';$('bVoltarLoja').style.display='none';setTimeout(function(){$('cNovaSenha').focus();},120);}
 var redeSessao=null, redeLoja=null, redeLojas=[], redePagina=0, redeSeq=0, redeOcupada=false, redeOcultos=false;
 function fecharRede(){
   redeSeq++;redeSessao=null;redeLoja=null;redeLojas=[];redeOcupada=false;
@@ -6902,7 +6930,7 @@ $('redeCorpo').onsubmit=async function(e){
     if(seq===redeSeq){form.remove();$('redeStatus').textContent='Modelo de ronda criado para a filial.';}
   }}catch(err){if(seq===redeSeq)$('redeStatus').textContent=err.message;}finally{redeOcupada=false;form.querySelector('button').disabled=false;}
 };
-function mostrarLojas(){if(SESS&&SESS.forcePasswordChange){mostrarTrocaSenhaPrimeiroAcesso();return;}$('conta-login').style.display='none';$('conta-trocaSenha').style.display='none';$('conta-lojas').style.display='';$('bVoltarLoja').style.display=(SESS&&SESS.lojaId)?'':'none';var sel=$('selectLoja'),btn=$('bSelecionarLoja');sel.disabled=true;btn.disabled=true;sel.innerHTML='<option value="">Carregando lojas…</option>';
+function mostrarLojas(){limparFormularioRecuperacao();if(SESS&&SESS.forcePasswordChange){mostrarTrocaSenhaPrimeiroAcesso();return;}$('conta-login').style.display='none';$('conta-trocaSenha').style.display='none';$('conta-lojas').style.display='';$('bVoltarLoja').style.display=(SESS&&SESS.lojaId)?'':'none';var sel=$('selectLoja'),btn=$('bSelecionarLoja');sel.disabled=true;btn.disabled=true;sel.innerHTML='<option value="">Carregando lojas…</option>';
   var sessaoEscolha=SESS;
   Promise.all([sbLojas(),sbReq('/rest/v1/perfis?select=papel&id=eq.'+encodeURIComponent(SESS.uid)+'&limit=1').catch(()=>null)]).then(function(result){if(SESS!==sessaoEscolha)return;var ls=result[0],perfil=result[1],admin=perfil&&perfil.ok&&perfil.dados&&perfil.dados[0]&&perfil.dados[0].papel==='admin';if(!ls.length&&!admin){sel.innerHTML='<option value="">Nenhuma loja vinculada</option>';return;}
     sel.innerHTML='<option value="">Selecione uma loja…</option>'+(admin?'<option value="rede-admin">Todas as lojas</option>':'')+ls.map(function(l){return '<option value="'+esc(l.id)+'">'+esc(l.nome)+'</option>';}).join('');
@@ -6916,6 +6944,24 @@ $('conta').addEventListener('click',function(e){if(e.target===$('conta'))fecharC
 $('bEntrar').onclick=function(){var u=$('cUser').value.trim(),pw=$('cPass').value;if(!u||!pw){captchaErro('Preencha usuário e senha.');return;}
   $('cErro').style.display='none';$('bEntrar').disabled=true;$('bEntrar').textContent='Entrando…';
   sbLogin(u,pw).then(function(){$('bEntrar').disabled=false;$('bEntrar').textContent='Entrar';if(SESS.forcePasswordChange)mostrarTrocaSenhaPrimeiroAcesso();else mostrarLojas();},function(err){$('bEntrar').disabled=false;$('bEntrar').textContent='Entrar';var msg=(err&&err.message)||'Falha ao entrar';if(/invalid login credentials/i.test(msg))msg='Usuário ou senha inválidos.';else if(/network|fetch/i.test(msg))msg='Falha de conexão. Verifique sua internet e tente novamente.';captchaErro(msg);});};
+$('bEsqueciSenha').onclick=mostrarFormularioRecuperacao;
+$('bVoltarRecuperacao').onclick=function(){if(!$('bRecuperarSenha').disabled)mostrarLoginForm();};
+$('bRecuperarSenha').onclick=function(){
+  if(logado()||$('bRecuperarSenha').disabled)return;
+  var usuario=$('rUsuario').value.trim().toLowerCase(),codigo=$('rCodigo').value.trim().toLowerCase(),senha=$('rSenha').value,conf=$('rConfirma').value;
+  function erro(m){$('rErro').textContent=m;$('rErro').style.display='';}
+  if(!/^[a-z0-9._-]{3,30}$/.test(usuario)||!/^[a-f0-9]{32}$/.test(codigo)){erro('Confira o usuário e o código informado pelo Administrador.');return;}
+  if(senha.length<6||new TextEncoder().encode(senha).length>72||senha!==conf){erro('Informe uma senha válida de pelo menos 6 caracteres, com a confirmação igual.');return;}
+  var seq=++recuperacaoSeq;$('rErro').style.display='none';$('bRecuperarSenha').disabled=true;$('bVoltarRecuperacao').disabled=true;
+  // Não guardar senha ou código em cache/localStorage, nem enviar sessão antiga.
+  sbReq('/functions/v1/recuperar-senha',{method:'POST',auth:false,body:{acao:'recuperar',usuario:usuario,codigo:codigo,senha:senha}}).then(function(r){
+    if(seq!==recuperacaoSeq||logado())return;
+    $('rCodigo').value='';$('rSenha').value='';$('rConfirma').value='';
+    if(!r.ok||!r.dados||r.dados.ok!==true){var ref=r.status===503&&r.dados&&typeof r.dados.error==='string'&&r.dados.error.match(/Ref[.] ([a-f0-9]{8})$/);erro('Não foi possível confirmar a recuperação. Confira com o Administrador antes de tentar outro código.'+(ref?' Ref. '+ref[1]:''));return;}
+    $('cUser').value=usuario;mostrarLoginForm();toast('Senha alterada. Entre novamente com a nova senha.');
+  }).catch(function(){if(seq===recuperacaoSeq&&!logado()){ $('rCodigo').value='';$('rSenha').value='';$('rConfirma').value='';erro('Não foi possível confirmar. Consulte o Administrador antes de repetir.');}})
+    .finally(function(){if(seq===recuperacaoSeq){$('bRecuperarSenha').disabled=false;$('bVoltarRecuperacao').disabled=false;}});
+};
 $('bTrocarSenhaPrimeiroAcesso').onclick=function(){var nova=$('cNovaSenha').value,conf=$('cConfirmaSenha').value;if(nova.length<6){$('cTrocaErro').textContent='A senha precisa ter pelo menos 6 caracteres.';$('cTrocaErro').style.display='';return;}if(nova!==conf){$('cTrocaErro').textContent='As senhas não conferem.';$('cTrocaErro').style.display='';return;}
 $('bTrocarSenhaPrimeiroAcesso').disabled=true;sbReq('/functions/v1/gerir-usuarios',{method:'POST',body:{acao:'trocar_senha_primeiro_acesso',senha:nova}}).then(function(r){if(!r.ok)throw new Error(r.dados&&r.dados.error||'Não foi possível alterar a senha.');var user=SESS.usuario;sbLogout();$('cUser').value=user;mostrarLoginForm();toast('Senha alterada. Entre novamente com a nova senha.');}).catch(function(e){$('cTrocaErro').textContent=e.message;$('cTrocaErro').style.display='';}).finally(function(){$('bTrocarSenhaPrimeiroAcesso').disabled=false;});};
 $('bSairTrocaSenha').onclick=function(){sbLogout();mostrarLoginForm();toast('Você saiu');};
@@ -7337,6 +7383,7 @@ $('bLojasAdminRefresh').onclick=carregarLojasAdmin;
 // ── Gestão de usuários via Edge Function ──
 var usuariosEscopoSeq=0;
 function iniciarGestaoUsuarios(){
+  limparCodigoRecuperacao();$('editarRecuperacaoWrap').hidden=true;
   var card=$('cardUsuarios');if(!card)return;
   var p=papelAtual(),vis=sbOn()&&logado()&&!papelOperacional(p)&&(temPermissao('usuarios_gerenciar')||p==='assistente');
   card.style.display=vis?'':'none';if(!vis)return;
@@ -7380,7 +7427,7 @@ function iniciarGestaoUsuarios(){
     document.querySelectorAll('#editarLojas .uLojaEdit').forEach(function(ch){ch.onchange=function(){if(ch.checked){if(!lojasSelecionadasEdicao.includes(ch.value))lojasSelecionadasEdicao.push(ch.value);}else lojasSelecionadasEdicao=lojasSelecionadasEdicao.filter(function(id){return id!==ch.value;});atualizarResumoLojas();};});atualizarResumoLojas();}
   function feedbackEdicao(msg,erro){var status=$('editarUsuarioStatus');status.textContent=msg;status.hidden=!msg;status.className='aviso '+(erro?'da':'ok');}
   function editar(id){var u=cache.users.find(function(x){return x.id===id;});if(!u)return;usuarioEditando=u;usuarioEdicaoEscopo=adminScopeAtual();feedbackEdicao('');
-    var admin=p==='admin';
+    var admin=p==='admin';limparCodigoRecuperacao();$('editarRecuperacaoWrap').hidden=!admin;
     $('editarNome').value=u.nome||'';$('editarSenha').value='';$('editarExigirTroca').checked=false;$('editarPapel').value=u.papel||'operador';$('editarLojasBusca').value='';
     $('editarSetor').value=u.setor||'';$('editarEmpresa').value=u.empresa||'';mostrarEmpresa('editarEmpresa',u.papel);
     lojasSelecionadasEdicao=(u.lojas||[]).map(function(l){return l.id;});
@@ -7392,7 +7439,30 @@ function iniciarGestaoUsuarios(){
   $('editarLojasBusca').oninput=renderLojasEdicao;
   $('editarMarcarVisiveis').onclick=function(){var q=$('editarLojasBusca').value.trim().toLowerCase();cache.lojas.filter(function(l){return String(l.nome||'').toLowerCase().includes(q);}).forEach(function(l){if(!lojasSelecionadasEdicao.includes(l.id))lojasSelecionadasEdicao.push(l.id);});renderLojasEdicao();};
   $('editarDesmarcarVisiveis').onclick=function(){var q=$('editarLojasBusca').value.trim().toLowerCase();lojasSelecionadasEdicao=lojasSelecionadasEdicao.filter(function(id){var l=cache.lojas.find(function(x){return x.id===id;});return l&&!String(l.nome||'').toLowerCase().includes(q);});renderLojasEdicao();};
-  function fecharEdicao(){usuarioEditando=null;$('modalEditarUsuario').classList.remove('on');}
+  function fecharEdicao(){limparCodigoRecuperacao();usuarioEditando=null;$('modalEditarUsuario').classList.remove('on');}
+  function administrarCodigoSenha(acao){
+    if(!usuarioEditando||papelAtual()!=='admin'||usuarioEdicaoEscopo!==adminScopeAtual()||$('bGerarCodigoSenha').disabled)return;
+    if(!confirm(acao==='emitir'?'Confirma gerar um novo código individual? Isso invalida o código anterior.':'Confirma revogar o código de recuperação?'))return;
+    limparCodigoRecuperacao();var seq=codigoRecuperacaoSeq,alvo=usuarioEditando.id,sessao=SESS,escopo=usuarioEdicaoEscopo;
+    $('bGerarCodigoSenha').disabled=true;$('bRevogarCodigoSenha').disabled=true;
+    sbReq('/functions/v1/recuperar-senha',{method:'POST',sessao:sessao,body:{acao:acao,id:alvo}}).then(function(r){
+      if(seq!==codigoRecuperacaoSeq||SESS!==sessao||!usuarioEditando||usuarioEditando.id!==alvo||escopo!==adminScopeAtual()||papelAtual()!=='admin')return;
+      if(!r.ok||!r.dados||r.dados.ok!==true){feedbackEdicao('Não foi possível concluir a gestão do código.',true);return;}
+      if(acao==='revogar'){feedbackEdicao('Código revogado.');return;}
+      if(!/^[a-f0-9]{32}$/.test(r.dados.codigo)||!Number.isFinite(Date.parse(r.dados.expira_em))){feedbackEdicao('O servidor não confirmou o código.',true);return;}
+      $('codigoSenhaGerado').value=r.dados.codigo;$('codigoSenhaResultado').hidden=false;
+      $('codigoSenhaValidade').textContent='Válido até '+new Date(r.dados.expira_em).toLocaleString('pt-BR')+'.';
+      codigoRecuperacaoTimer=setTimeout(limparCodigoRecuperacao,Math.max(0,Math.min(3600000,Date.parse(r.dados.expira_em)-Date.now())));
+      feedbackEdicao('Código emitido. Entregue somente à pessoa identificada.');
+    }).catch(function(){if(seq===codigoRecuperacaoSeq)feedbackEdicao('Não foi possível confirmar. Gere outro código para invalidar o anterior.',true);})
+      .finally(function(){if(seq===codigoRecuperacaoSeq){$('bGerarCodigoSenha').disabled=false;$('bRevogarCodigoSenha').disabled=false;}});
+  }
+  $('bGerarCodigoSenha').onclick=function(){administrarCodigoSenha('emitir');};
+  $('bRevogarCodigoSenha').onclick=function(){administrarCodigoSenha('revogar');};
+  $('bCopiarCodigoSenha').onclick=function(){
+    if(papelAtual()!=='admin'||$('codigoSenhaResultado').hidden||!$('codigoSenhaGerado').value)return;
+    var campo=$('codigoSenhaGerado');campo.select();if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(campo.value).then(function(){toast('Código copiado.');}).catch(function(){toast('Selecione e copie o código.');});else toast('Selecione e copie o código.');
+  };
   function salvarEdicao(){if(!usuarioEditando||$('salvarEditarUsuario').disabled)return;feedbackEdicao('');if(usuarioEdicaoEscopo!==adminScopeAtual()){fecharEdicao();toast('O escopo mudou. Abra o cadastro novamente.');return;}var nome=$('editarNome').value.trim(),senha=$('editarSenha').value,payload={acao:'editar',id:usuarioEditando.id};if(nome!==(usuarioEditando.nome||''))payload.nome=nome;
     var setor=$('editarSetor').value.trim();if(setor!==(usuarioEditando.setor||''))payload.setor=setor;
     if(!nome){feedbackEdicao('Informe o nome completo.',true);$('editarNome').focus();return;}
