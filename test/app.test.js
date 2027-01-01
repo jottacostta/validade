@@ -4098,3 +4098,62 @@ tflaky('Rede administrativa: FL01 e FL05 mantêm registros e ações separados n
     assert.deepEqual(a.erros,[]);
   } finally {await a.fechar();}
 });
+
+// Recuperação sem email real; dados e códigos 100% fictícios, nenhuma rede de produção.
+tflaky('recuperação: login aceita código e nova senha, limpa os segredos e retorna ao login', { skip:pular }, async()=>{
+  const codigo='a'.repeat(32), senha='Senha!Teste2027', chamadas=[];
+  const a=await abrir({url:URL_SUPA,antes:async p=>{
+    await p.route('**/functions/v1/recuperar-senha',r=>{
+      chamadas.push({body:r.request().postDataJSON(),authorization:r.request().headers().authorization});
+      return r.fulfill({status:200,json:{ok:true}});
+    });
+    await p.route('**/*',r=>r.request().url().startsWith('file:')?r.continue():r.request().url().includes('/recuperar-senha')?r.fallback():r.abort());
+  }});
+  try{
+    await a.p.click('#bEsqueciSenha');
+    await a.p.waitForSelector('#conta-recuperacao',{state:'visible'});
+    await a.p.fill('#rUsuario','funcionario');
+    await a.p.fill('#rCodigo',codigo);await a.p.fill('#rSenha',senha);await a.p.fill('#rConfirma','errada');
+    await a.p.click('#bRecuperarSenha');assert.equal(chamadas.length,0);
+    await a.p.fill('#rConfirma',senha);await a.p.click('#bRecuperarSenha');
+    await a.p.waitForSelector('#conta-login',{state:'visible'});
+    assert.equal(chamadas.length,1);assert.deepEqual(chamadas[0].body,{acao:'recuperar',usuario:'funcionario',codigo,senha});
+    assert.equal(chamadas[0].authorization,undefined);
+    assert.equal(await a.p.inputValue('#rCodigo'),'');assert.equal(await a.p.inputValue('#rSenha'),'');
+    assert.equal(await a.p.inputValue('#cUser'),'funcionario');
+    const storage=await a.p.evaluate(()=>JSON.stringify(localStorage));
+    assert.ok(!storage.includes(codigo)&&!storage.includes(senha));
+    assert.deepStrictEqual(a.erros,[]);
+  }finally{await a.fechar();}
+});
+for(const papel of ['admin','gerente'])
+tflaky('recuperação: emissão visível apenas ao administrador confirmado ('+papel+')',{skip:pular},async()=>{
+  const chamadas=[],codigo='b'.repeat(32);
+  const a=await abrirLogado(async p=>{
+    await rotasBase(p,papel);
+    await p.route(/\/functions\/v1\/gerir-usuarios/,r=>r.fulfill({status:200,json:{usuarios:[{id:'u2',usuario:'funcionario',nome:'Funcionário Fictício',papel:'operador',lojas:[{id:'L1',nome:'Loja Teste'}]}],lojas:[{id:'L1',nome:'Loja Teste'}],euPapel:papel}}));
+    await p.route('**/functions/v1/recuperar-senha',r=>{
+      const body=r.request().postDataJSON();chamadas.push(body);
+      return r.fulfill({status:200,json:body.acao==='emitir'?{ok:true,codigo,expira_em:new Date(Date.now()+3600000).toISOString()}:{ok:true}});
+    });
+  });
+  try{
+    await a.p.waitForFunction(()=>document.getElementById('cardUsuarios').style.display!=='none');
+    await a.p.click('nav button[data-v="aj"]');if(await a.p.isVisible('#sysMenuCard'))await a.p.click('#sysMenu [data-sys-open="usuarios"]');
+    await a.p.waitForSelector('.uEdit');await a.p.click('.uEdit');
+    assert.equal(await a.p.isVisible('#editarRecuperacaoWrap'),papel==='admin');
+    if(papel==='admin'){
+      await a.p.click('#bGerarCodigoSenha');
+      await a.p.waitForFunction(()=>document.getElementById('codigoSenhaGerado').value.length===32);
+      assert.equal(await a.p.inputValue('#codigoSenhaGerado'),codigo);
+      assert.deepEqual(chamadas[0],{acao:'emitir',id:'u2'});
+      assert.ok(!(await a.p.evaluate(()=>JSON.stringify(localStorage))).includes(codigo));
+      await a.p.click('#bRevogarCodigoSenha');await a.p.waitForFunction(()=>document.getElementById('editarUsuarioStatus').textContent.includes('revogado'));
+      assert.deepEqual(chamadas[1],{acao:'revogar',id:'u2'});
+      assert.equal(await a.p.inputValue('#codigoSenhaGerado'),'');
+      await a.p.click('#bGerarCodigoSenha');await a.p.waitForFunction(()=>document.getElementById('codigoSenhaGerado').value.length===32);
+      await a.p.click('#cancelarEditarUsuario');assert.equal(await a.p.inputValue('#codigoSenhaGerado'),'');
+    }else assert.equal(chamadas.length,0);
+    assert.deepStrictEqual(a.erros,[]);
+  }finally{await a.fechar();}
+});
