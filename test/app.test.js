@@ -1075,6 +1075,7 @@ tflaky('gestão de usuários: admin redefine a senha e pode exigir troca no pró
   assert.strictEqual(payloadEditar.senha,'NovaSenha2026!');
   assert.strictEqual(payloadEditar.setor,'Frente de Loja');
   assert.strictEqual(payloadEditar.exigir_troca_senha,true);
+  for(const campo of ['nome','papel','lojas','empresa']) assert.equal(Object.hasOwn(payloadEditar,campo),false, 'campo inalterado não é enviado: '+campo);
   assert.deepStrictEqual(a.erros,[]);
   await a.fechar();
 });

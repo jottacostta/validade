@@ -6,7 +6,7 @@
 //   - gerente: lojas restritas aos vínculos individuais atribuídos pelo Administrador
 //   - admin:      faz tudo (papel, lojas, excluir)
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { buildScopedUserList, resolveListScope, filtrarResultadoEdicao } from "./scope.ts";
+import { buildScopedUserList, resolveListScope, filtrarResultadoEdicao, validarEscopoEdicao } from "./scope.ts";
 import { podeAdministrarPapel, podeAtribuirPapel } from "./hierarquia.ts";
 
 const cors = {
@@ -271,7 +271,7 @@ Deno.serve(async (req) => {
       const edit = validarEdicaoBase(body);
       if (!edit.ok) return json({ error: edit.error }, 400);
       const id = edit.id;
-      const { data: alvo, error: alvoErr } = await admin.from("perfis").select("papel, nome, empresa").eq("id", id).single();
+      const { data: alvo, error: alvoErr } = await admin.from("perfis").select("papel, nome, empresa, setor").eq("id", id).single();
       if (alvoErr || !alvo) return json({ error: "Usuário não encontrado." }, 404);
       if (!PAPEIS.includes(alvo.papel)) return json({ error: "Papel atual do usuário é inválido." }, 500);
       const alvoAuth = await admin.auth.admin.getUserById(id);
@@ -315,8 +315,15 @@ Deno.serve(async (req) => {
         if (escopoEdicaoPorMembership) {
           const { data: membrosAlvo, error: membrosAlvoErr } = await admin.from("loja_membros").select("loja_id").eq("user_id", id);
           if (membrosAlvoErr) return json({ error: "Não foi possível validar o escopo do usuário alvo." }, 500);
-          if (!(membrosAlvo || []).some((m: { loja_id: string }) => lojasPermitidasResult.permitidas.has(m.loja_id))) {
-            return json({ error: "Usuário alvo fora do escopo permitido." }, 403);
+          // Compatibilidade com clientes antigos que enviam perfil sem alteração.
+          // A RPC recalcula estes valores atuais na mesma transação da escrita.
+          const global = senha != null
+            || (nome != null && nome.replace(/\s+/g, " ").trim() !== alvo.nome)
+            || (papel != null && papel !== alvo.papel)
+            || (empresa != null && empresa !== alvo.empresa)
+            || (edit.setor != null && (edit.setor || null) !== (alvo.setor || null));
+          if (!validarEscopoEdicao(membrosAlvo, lojasPermitidasResult.permitidas, global)) {
+            return json({ error: "Usuário alvo fora do escopo permitido para esta alteração. Solicite ao Administrador se o perfil tiver outros vínculos." }, 403);
           }
         }
         if (lojas != null && lojas.some((lid) => !lojasPermitidasResult.permitidas.has(lid))) return json({ error: "Loja inválida ou sem permissão." }, 403);
@@ -324,6 +331,9 @@ Deno.serve(async (req) => {
 
       // Nome/papel/vínculos e sua auditoria são uma única transação no banco.
       // A senha só é chamada depois do commit porque Auth é um serviço externo.
+      // A reserva só é criada pela RPC após confirmar o cadastro e o escopo:
+      // mantém esses vínculos e permissões estáveis até o Auth responder.
+      const reservaSenha = senha != null ? crypto.randomUUID() : null;
       const { data: cadastro, error: cadastroErr } = await admin.rpc("editar_usuario_atomico", {
         p_actor_id: caller.id,
         p_target_id: id,
@@ -333,6 +343,7 @@ Deno.serve(async (req) => {
         p_senha_solicitada: senha != null,
         p_empresa: empresa,
         p_setor: edit.setor,
+        p_reserva_senha: reservaSenha,
       });
       if (cadastroErr || !cadastro || cadastro.ok !== true) {
         return json({
@@ -341,24 +352,48 @@ Deno.serve(async (req) => {
           lojas_atualizadas: false,
           senha_atualizada: false,
           parcial: false,
-          error: "Não foi possível atualizar o cadastro; nenhuma alteração de cadastro foi confirmada.",
-        }, 400);
+          error: cadastroErr?.code === "55000"
+            ? "Redefinição de senha em andamento ou pendente de conciliação. Consulte o Administrador."
+            : "Não foi possível atualizar o cadastro; nenhuma alteração de cadastro foi confirmada.",
+        }, cadastroErr?.code === "42501" ? 403 : cadastroErr?.code === "55000" ? 409 : 400);
       }
       const cadastroVisivel = filtrarResultadoEdicao(cadastro, escopoTotal, permitidasNaResposta);
       if (senha == null) return json({ ...cadastroVisivel, senha_atualizada: false, parcial: false }, 200);
 
-      const { error: serr } = await admin.auth.admin.updateUserById(id, {
-        password: senha,
-        app_metadata: { ...appMeta, force_password_change: exigirTroca },
-      });
-      if (serr) {
+      // Não liberar uma reserva com resultado desconhecido (falha de rede, 5xx).
+      // O administrador pode conciliá-la no banco após verificar o Auth.
+      let serr: { status?: number } | null = null;
+      let resultadoConhecido = false;
+      try {
+        const resposta = await admin.auth.admin.updateUserById(id, {
+          password: senha,
+          app_metadata: { ...appMeta, force_password_change: exigirTroca },
+        });
+        serr = resposta.error || (resposta.data?.user?.id === id ? null : {});
+        resultadoConhecido = !serr || [400, 401, 403, 404, 409, 422, 429].includes(serr.status || 0);
+      } catch {
+        serr = {};
+      }
+      let reservaLiberada = false;
+      if (resultadoConhecido) {
+        try {
+          const { data: liberada, error: erroLiberar } = await admin.rpc("liberar_reserva_senha_usuario", {
+            p_reserva_id: reservaSenha,
+          });
+          reservaLiberada = !erroLiberar && liberada === true;
+        } catch { /* falha fechada: reserva mantida para conciliação */ }
+      }
+      if (serr || !reservaLiberada) {
         return json({
           ...cadastroVisivel,
           ok: true,
           cadastro_atualizado: true,
-          senha_atualizada: false,
+          senha_atualizada: !serr,
           parcial: true,
-          aviso: "Cadastro e lojas atualizados, mas não foi possível alterar a senha. Tente alterar somente a senha novamente.",
+          reserva_pendente: !reservaLiberada,
+          aviso: reservaLiberada
+            ? "Cadastro e lojas atualizados, mas não foi possível alterar a senha. Tente alterar somente a senha novamente."
+            : "A redefinição precisa de conciliação pelo Administrador. Não repita até confirmação.",
         }, 200);
       }
       return json({ ...cadastroVisivel, ok: true, senha_atualizada: true, parcial: false }, 200);

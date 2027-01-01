@@ -102,3 +102,11 @@ export function filtrarResultadoEdicao(cadastro, escopoTotal, permitidas) {
     lojas: lojas.filter((id) => typeof id === "string" && permitidas && permitidas.has(id)),
   };
 }
+
+// Alterações globais não podem atravessar uma loja que o gestor não administra.
+// Interseção basta somente para alterar seus próprios vínculos autorizados.
+export function validarEscopoEdicao(membrosAlvo, permitidas, global) {
+  const ids = (membrosAlvo || []).map(m => m.loja_id);
+  return ids.some(id => permitidas.has(id))
+    && (!global || ids.every(id => permitidas.has(id)));
+}

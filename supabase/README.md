@@ -75,3 +75,41 @@ Me passe a **Project URL** e a **chave pública**. ⚠️ A `service_role`/`secr
 A camada no app: tela de **login (usuário + senha)**, tela de **escolher a loja**, e a
 **sincronização** (enviar/receber mudanças, conflito por `updated_at`). Faço assim que você me
 passar a **Project URL** + a **chave pública**, testando por partes.
+
+### Escopo de edição global de usuários e reserva de redefinição de senha
+
+A migration `20270101015000_escopo_integral_edicao_usuario.sql` separa dois casos:
+gestores autorizados podem atualizar os vínculos locais e preservar os demais,
+mas só alteram nome, papel, setor, empresa ou senha quando **todos** os vínculos
+do alvo pertencem ao seu escopo. O Administrador continua global e a hierarquia
+anterior permanece. Escrita REST direta em perfis fica restrita ao Administrador;
+a edição por gestor utiliza a Edge Function e RPC auditada.
+
+A redefinição por gestor (inclusive só de senha) agora cria uma reserva no mesmo
+commit que valida o cadastro. Alterações de perfil, vínculos e a permissão de
+gestão relevante são serializadas e recusadas enquanto a reserva protege o
+ator/alvo. A função libera a reserva apenas quando o Auth confirma sucesso ou
+rejeição conhecida. Falhas de rede/resultado incerto ou erro de liberação mantêm
+a reserva sem prazo de expiração automático, para evitar uma janela insegura.
+A troca da própria senha permanece independente.
+
+**Publicação (depois da homologação isolada):** aplicar migration, publicar
+`gerir-usuarios`, atualizar o frontend e testar com contas/filiais fictícias
+autorizadas. As assinaturas de RPC antigas ainda editam cadastros, mas não
+permitem redefinições sem reserva; portanto, a redefinição antiga ficará
+temporariamente indisponível até a função atualizada. Não reverter a migration
+para código de autorização vulnerável; se houver problema, suspender a
+redefinição de terceiros e corrigir para frente.
+
+**Conciliação de incidente Auth:** o DBA autorizado pode consultar somente as
+reservas pendentes em `private.reservas_senha_usuario`; nunca contém senha.
+Confirmar nos registros do Auth e da função que a requisição anterior terminou,
+avaliar se houve alteração e somente então remover a reserva específica em
+uma transação controlada, usando o mesmo advisory lock (72741601). Não remover
+reservas apenas por idade, não repetir senha durante a pendência e não liberar
+em massa. A reserva bloqueia apenas operações de gestão do ator/alvo e alteração
+da permissão de gestão do papel relevante; o restante do app continua operando.
+
+Testes: `node --test test/user-edit-escopo-integral.test.js` (PostgreSQL PGlite
+com dados fictícios e resposta do Auth simulada); no ambiente de homologação,
+validar também a chamada Auth real com contas de teste e operações concorrentes.
