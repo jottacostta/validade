@@ -35,7 +35,8 @@ test('APP_VALIDADE.js é o template sem configuração', () => {
   const ctx = {}; require('vm').runInNewContext(js + ';this.A=APP_VALIDADE;this.L=LEITOR_EAN;', ctx);
   const expected = fs.readFileSync(path.join(raiz, 'src/app.html'), 'utf8')
     .replace('/*CHECKLIST_CSS*/', fs.readFileSync(path.join(raiz, 'src/checklist.css'), 'utf8'))
-    .replace('/*CHECKLIST*/', fs.readFileSync(path.join(raiz, 'src/checklist.js'), 'utf8'));
+    .replace('/*CHECKLIST*/', fs.readFileSync(path.join(raiz, 'src/checklist.js'), 'utf8'))
+    .replace('/*JCSOLUTIONS_LOGO*/', 'data:image/png;base64,' + fs.readFileSync(path.join(raiz, 'src/jcsolutions-logo-transparent.png')).toString('base64'));
   assert.strictEqual(ctx.A, expected);
   assert.strictEqual(ctx.L, fs.readFileSync(path.join(raiz, 'src/leitor-ean.js'), 'utf8'));
 });
@@ -61,4 +62,13 @@ test('logo do cabeçalho: usa o PNG recortado (fundo transparente) quando src/lo
   const { cfg } = montar({ nome: 'X' });
   assert.ok(cfg.logo.startsWith('data:image/png;base64,'), cfg.logo.slice(0, 30));
   assert.strictEqual(cfg.logo, 'data:image/png;base64,' + bytes.toString('base64'));
+});
+
+test('assinatura institucional JCSOLUTIONS mantém a imagem aprovada no HTML autônomo', () => {
+  const bytes=fs.readFileSync(path.join(raiz,'src/jcsolutions-logo-transparent.png'));
+  assert.strictEqual(require('node:crypto').createHash('sha256').update(bytes).digest('hex'),'d841f29a8fb933d9680c383f487c6e862822953ce55f735467e34071ef142ae4');
+  const {html}=montar({nome:'Controle de Validade'});
+  assert.ok(html.includes('src="data:image/png;base64,'+bytes.toString('base64')+'" alt="JCSOLUTIONS"'));
+  assert.ok(!html.includes('/*JCSOLUTIONS_LOGO*/'));
+  assert.ok(html.includes('id="bEsqueciSenha"'),'preserva recuperação de senha');
 });

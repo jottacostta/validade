@@ -31,7 +31,7 @@ function montar(c) {
   const APP_TEMPLATE = ler('src/app.html'), LEITOR = ler('src/leitor-ean.js');
   const checklistCss = ler('src/checklist.css'), checklistJs = ler('src/checklist.js');
   if (APP_TEMPLATE.split('/*CHECKLIST_CSS*/').length !== 2 || APP_TEMPLATE.split('/*CHECKLIST*/').length !== 2) throw new Error('marcadores de checklist ausentes ou duplicados');
-  const APP = APP_TEMPLATE.replace('/*CHECKLIST_CSS*/', () => checklistCss).replace('/*CHECKLIST*/', () => checklistJs);
+  const APP = APP_TEMPLATE.replace('/*CHECKLIST_CSS*/', () => checklistCss).replace('/*CHECKLIST*/', () => checklistJs).replace('/*JCSOLUTIONS_LOGO*/', () => 'data:image/png;base64,' + fs.readFileSync(path.join(raiz, 'src/jcsolutions-logo-transparent.png')).toString('base64'));
   const cor = /^#[0-9a-fA-F]{6}$/.test(c.cor || '') ? c.cor : '#0B6E4F';
   const acento = /^#[0-9a-fA-F]{6}$/.test(c.acento || '') ? c.acento : '#FFC20E';
   const cfg = { cosmos: String(c.cosmos || '').trim(), nome: c.nome || 'Controle de Validade', slogan: String(c.slogan || '').trim(), zap: zap(c.whatsapp),

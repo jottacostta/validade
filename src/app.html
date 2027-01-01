@@ -1572,6 +1572,8 @@ th,.user-record-kpis small,.user-record-breakdown,.recall-audit-kpis small,
 #redePainel .filial-mais summary{padding:12px 4px;min-height:44px;box-sizing:border-box}
 #redePainel .filial-mais button{display:block;width:100%;margin:4px 0 0}
 @media(max-width:600px){#redePainel{width:100%;max-width:100%;height:100dvh;max-height:100dvh;border:0;border-radius:0}#redePainel header{padding-top:calc(16px + env(safe-area-inset-top));padding-bottom:14px}#redeCorpo{padding-bottom:calc(16px + env(safe-area-inset-bottom))}}
+.jcsolutions-signature{display:block;width:100px;height:100px;object-fit:contain;background:white;border-radius:12px;margin:12px auto 0}
+@media print{.jcsolutions-signature{display:none!important}}
 </style>
 </head>
 <body>
@@ -2469,6 +2471,7 @@ th,.user-record-kpis small,.user-record-breakdown,.recall-audit-kpis small,
     <button class="btn sec big" id="bSairConta" style="margin-top:8px">Sair</button>
   </div>
   </div>
+  <img class="jcsolutions-signature" src="/*JCSOLUTIONS_LOGO*/" alt="JCSOLUTIONS" width="100" height="100">
 </div></div>
 <dialog id="redePainel" aria-labelledby="redeTitulo"><header class="rede-cab"><div class="rede-marca"><button type="button" id="redeVoltar" aria-label="Voltar">←</button><span id="redeCaminho">Controle de Validade</span><img id="redeLogo" alt="" hidden></div><h2 id="redeTitulo">Todas as lojas</h2><p id="redeSubtitulo" hidden>Controle de Validade</p><section class="rede-resumo" aria-label="Resumo da rede" hidden></section></header><div id="redeCorpo"></div><p id="redeStatus" role="status"></p></dialog>
 <div class="toast" id="toast"></div>
