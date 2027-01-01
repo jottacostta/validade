@@ -171,4 +171,3 @@ test('handler: emissão autentica admin via JWT, retorna 128 bits e só envia ha
  assert.ok(!JSON.stringify(calls).includes(j.codigo));assert.equal(r.headers.get('cache-control'),'no-store');
  fake.rpc=async()=>({error:{code:'42501'}});const neg=await post('jwt-ficticio');assert.equal(neg.status,403);assert.ok(!('codigo' in await neg.json()));
 });
-

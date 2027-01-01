@@ -76,4 +76,3 @@ export function criarHandler(admin) {
     }catch{return pendencia();}
   };
 }
-

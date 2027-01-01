@@ -163,4 +163,3 @@ grant execute on function public.emitir_codigo_recuperacao_senha(uuid,uuid,text)
  public.concluir_recuperacao_senha(uuid,boolean) to service_role;
 notify pgrst,'reload schema';
 commit;
-
