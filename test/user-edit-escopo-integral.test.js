@@ -20,7 +20,7 @@ before(async () => {
       constraint perfis_papel_check check(papel in ('operador','assistente','analista','gerente','admin')));
     create table public.lojas(id uuid primary key,nome text);
     create table public.loja_membros(loja_id uuid,user_id uuid references auth.users(id) on delete cascade,primary key(loja_id,user_id));
-    create table public.papel_permissoes(papel text,permissao text,permitido boolean,primary key(papel,permissao));
+    create table public.papel_permissoes(papel text,permissao text,permitido boolean,atualizado_em timestamptz not null default now(),atualizado_por uuid references auth.users(id) on delete set null,primary key(papel,permissao));
     create table public.auditoria(user_id uuid,usuario text,papel text,acao text,detalhe jsonb);
     create function auth.role() returns text language sql stable as $$select current_setting('test.role',true)$$;
     create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.uid',true),'')::uuid$$;
@@ -349,4 +349,26 @@ test('admin direto revalidado depois do lock, inclusive escrita da RPC de permis
  try {
    await db.query("insert into public.papel_permissoes values('analista','usuarios_gerenciar',true)");
  } finally {await db.exec("reset role; set test.role='service_role'");}
+});
+test('cascade Auth de ex-admin não altera a autorização: FK atualizado_por pode ficar nula durante exclusão',async()=>{
+ const exAdmin=u(27), ref=u(97);
+ await db.query('insert into auth.users(id,email) values($1,$2)',[exAdmin,'exadmin-ficticio@loja.validade']);
+ await db.query("insert into public.perfis(id,nome,papel) values($1,'Ex-admin fictício','operador')",[exAdmin]);
+ await db.query('insert into public.loja_membros values($1,$2)',[A,exAdmin]);
+ // Um antigo administrador pode ser o autor histórico de permissão cujo
+ // papel hoje está gerindo a sua conta. A FK real elimina só a referência.
+ await db.query("insert into public.papel_permissoes(papel,permissao,permitido,atualizado_por) values('gerente','usuarios_excluir',true,$1)",[exAdmin]);
+ assert.equal((await row('select public.reservar_exclusao_usuario($1,$2,$3) ok',[GERENTE,exAdmin,ref])).ok,true);
+ // Modificação real da autorização continua proibida durante a reserva.
+ await assert.rejects(db.query("update public.papel_permissoes set permitido=false where papel='gerente' and permissao='usuarios_excluir'"),/temporariamente protegidas/);
+ // Apenas metadados de auditoria podem mudar enquanto a mesma autorização é preservada.
+ await db.query("update public.papel_permissoes set atualizado_em=clock_timestamp() where papel='gerente' and permissao='usuarios_excluir'");
+ // Exclusão Auth autorizada deve permitir a cascata ON DELETE SET NULL,
+ // que preserva papel, permissão e valor.
+ await db.query('delete from auth.users where id=$1',[exAdmin]);
+ const perm=await row("select permitido,atualizado_por from public.papel_permissoes where papel='gerente' and permissao='usuarios_excluir'");
+ assert.equal(perm.permitido,true);
+ assert.equal(perm.atualizado_por,null);
+ assert.equal((await row('select count(*)::int n from public.perfis where id=$1',[exAdmin])).n,0);
+ assert.equal((await row('select public.liberar_reserva_gestao_usuario($1) ok',[ref])).ok,true);
 });

@@ -37,6 +37,14 @@ declare
   papel_novo text;
 begin
   if tg_table_name = 'papel_permissoes' then
+    -- A FK atualizado_por da conta excluída usa ON DELETE SET NULL.
+    -- Alteração exclusiva dos metadados de auditoria não muda autorização.
+    -- Comparar todas as demais colunas evita liberar um futuro campo de acesso.
+    if tg_op = 'UPDATE' and
+       (to_jsonb(old) - array['atualizado_por','atualizado_em']) is not distinct from
+       (to_jsonb(new) - array['atualizado_por','atualizado_em']) then
+      return new;
+    end if;
     if tg_op <> 'INSERT' then permissao_anterior := old.permissao; papel_anterior := old.papel; end if;
     if tg_op <> 'DELETE' then permissao_nova := new.permissao; papel_novo := new.papel; end if;
     if exists (
