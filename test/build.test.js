@@ -70,5 +70,8 @@ test('assinatura institucional JCSOLUTIONS mantém a imagem aprovada no HTML aut
   const {html}=montar({nome:'Controle de Validade'});
   assert.ok(html.includes('src="data:image/png;base64,'+bytes.toString('base64')+'" alt="JCSOLUTIONS"'));
   assert.ok(!html.includes('/*JCSOLUTIONS_LOGO*/'));
+  assert.strictEqual((html.match(/alt="JCSOLUTIONS"/g) || []).length, 1, 'assinatura não é duplicada');
+  const about=html.slice(html.indexOf('id="aboutArea"'), html.indexOf('Informações Técnicas', html.indexOf('id="aboutArea"')));
+  assert.match(about, /Desenvolvido por[\s\S]*?alt="JCSOLUTIONS"/, 'marca fica no card de autoria em Sobre');
   assert.ok(html.includes('id="bEsqueciSenha"'),'preserva recuperação de senha');
 });

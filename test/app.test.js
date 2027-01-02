@@ -1655,6 +1655,12 @@ tflaky('Configurações: dados reais, preferências persistem e Sobre mostra a v
   await a.p.click('#cfgSobre');
   assert.strictEqual(await a.p.textContent('#screenTitle'), 'Sobre o Sistema');
   assert.strictEqual(await a.p.textContent('#aboutVersao'), versao);
+  const assinatura = a.p.locator('#aboutArea .about-card').filter({ hasText: 'Desenvolvido por' }).locator('img[alt="JCSOLUTIONS"]');
+  assert.strictEqual(await assinatura.count(), 1);
+  assert.strictEqual(await assinatura.isVisible(), true);
+  await assinatura.scrollIntoViewIfNeeded();
+  await a.p.waitForFunction(() => { const img=document.querySelector('#aboutArea .jcsolutions-signature'); return img.complete && img.naturalWidth > 0; });
+  assert.strictEqual(await a.p.locator('img[alt="JCSOLUTIONS"]').count(), 1, 'a marca não aparece duplicada no login');
   assert.strictEqual(await a.p.isVisible('#settingsRefArea'), false);
   await a.p.click('#headerBack');
   assert.strictEqual(await a.p.textContent('#screenTitle'), 'Ajustes do Operador');
