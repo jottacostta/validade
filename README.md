@@ -12,6 +12,8 @@ E, se o OCR estiver ligado, lê por foto a **descrição** do produto e o **lote
 Nasceu como o modelo pronto **📅 Controle de validade** do [ApkForja](https://github.com/jottacostta/APKFORJA)
 (modelo v3, ApkForja V41) e agora evolui neste repositório próprio.
 
+A assinatura institucional JCSOLUTIONS aparece em **Ajustes → Sobre o Sistema**, no card **Desenvolvido por**, preservando a identidade do Controle de Validade na tela de acesso.
+
 ## Estrutura
 
 ```
